@@ -1809,6 +1809,17 @@ export async function runAdminBrowserTest(): Promise<void> {
     const unverifiedId = unverifiedIdValue;
     await page.goto(`${base}/admin/users/${encodeURIComponent(unverifiedId)}`);
     await visible(page, 'Detalle de usuario');
+    await selectTab(page, 'Resumen');
+    await page.getByText('Correo sin verificar', { exact: true }).waitFor();
+    await page.getByText('Estado de la cuenta', { exact: true }).first().waitFor();
+    await page.getByText('Activo', { exact: true }).waitFor();
+    await page.getByText('Solicitud de eliminación', { exact: true }).waitFor();
+    await page.getByText('Sin solicitud activa', { exact: true }).waitFor();
+    await page.getByText('Acceso efectivo', { exact: true }).waitFor();
+    await page.locator('dd').filter({ hasText: 'Permitido' }).waitFor();
+    await page
+      .getByText(/no garantiza que el usuario pueda iniciar sesión/i, { exact: false })
+      .waitFor();
     await page.getByRole('tab', { name: 'Acceso', exact: true }).click();
     const verificationKeys: string[] = [];
     let rejectVerificationScheduling = true;
@@ -2314,6 +2325,12 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByText('Correo verificado', { exact: true }).waitFor();
     await page.getByText('Identificador', { exact: true }).waitFor();
     await page.getByText('Rol', { exact: true }).waitFor();
+    await page.getByText('Datos de cuenta', { exact: true }).waitFor();
+    await page.getByText('Sin datos', { exact: true }).first().waitFor();
+    assert(
+      (await page.getByRole('link', { name: 'Editar datos de cuenta', exact: true }).count()) === 1,
+      'Summary offers its single Account Details operation',
+    );
     const tabs = page.getByRole('tab');
     assert(
       (await tabs.allTextContents()).join('|') ===
@@ -2323,6 +2340,10 @@ export async function runAdminBrowserTest(): Promise<void> {
     await selectTab(page, 'Acceso');
     await page.getByText('Permitido', { exact: true }).waitFor();
     await page.getByText('Contraseña', { exact: false }).waitFor();
+    assert(
+      (await page.getByRole('link', { name: 'Editar datos de cuenta', exact: true }).count()) === 0,
+      'Account Details edit is located only in Summary',
+    );
     const uiSessionsResponse = page.waitForResponse(
       (response) =>
         response.request().method() === 'GET' &&
@@ -3223,6 +3244,15 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.reload();
     phase = 'deletion detail reload heading';
     await visible(page, 'Detalle de usuario');
+    await selectTab(page, 'Resumen');
+    const deletionSummary = await page.locator('dl').first().innerText();
+    assert(
+      deletionSummary.includes('Solicitud de eliminación') &&
+        deletionSummary.includes('Pendiente de revisión') &&
+        deletionSummary.includes('Acceso efectivo') &&
+        deletionSummary.includes('Suspendido'),
+      'Summary explains active deletion and suspended effective access after reload',
+    );
     phase = 'deletion lifecycle after reload';
     await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).click();
     phase = 'deletion snapshot after reload';
@@ -3451,7 +3481,7 @@ export async function runAdminBrowserTest(): Promise<void> {
         !page.url().includes('/show'),
       'list preserves the established User detail route',
     );
-    assert(detailAccountDetailsReads === 0, 'safe User detail does not depend on Account Details');
+    assert(detailAccountDetailsReads > 0, 'Summary reads existing Account Details for display');
     await page.unroute('**/v1/admin/users/*/account-details');
     await page.getByRole('link', { name: 'Volver a la lista', exact: true }).click();
     await visible(page, 'Usuarios');
@@ -3497,6 +3527,12 @@ export async function runAdminBrowserTest(): Promise<void> {
         accountDetails.image === 'https://images.example.test/ada.png',
       'Admin form persisted real Account Details through HTTP',
     );
+    await page.goto(`${base}/admin/users/${encodeURIComponent(regularDetailId)}`);
+    await visible(page, 'Detalle de usuario');
+    await page.getByText('Ada Lovelace', { exact: true }).waitFor();
+    await page.getByText('1815-12-10', { exact: true }).waitFor();
+    await page.goto(`${base}/admin/users/${encodeURIComponent(regularDetailId)}/edit`);
+    await visible(page, 'Editar datos de cuenta');
     phase = 'account edit authorization failures';
     await firstNameInput.fill('Grace');
     await sql('UPDATE "admin_session" SET expires_at = 0');
