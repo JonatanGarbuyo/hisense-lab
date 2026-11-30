@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useGetOne } from 'ra-core';
 import type { ReactNode } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
@@ -496,7 +496,17 @@ function LifecycleAccessActions({
 }) {
   const [busy, setBusy] = useState(false);
   const [confirmation, setConfirmation] = useState<'active' | 'disabled' | null>(null);
+  const confirmationDialogRef = useRef<HTMLDialogElement>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const accessTriggerRef = useRef<HTMLButtonElement>(null);
+  const accessHeadingRef = useRef<HTMLHeadingElement>(null);
   const deletionSuspended = record.deletionState !== null;
+  useEffect(() => {
+    if (confirmation !== null && confirmationDialogRef.current?.open !== true) {
+      confirmationDialogRef.current?.showModal();
+      cancelButtonRef.current?.focus();
+    }
+  }, [confirmation]);
   const updateAccess = async (state: 'active' | 'disabled') => {
     setBusy(true);
     onStatus(null);
@@ -525,7 +535,12 @@ function LifecycleAccessActions({
       className="space-y-3 rounded-md border p-4"
       aria-labelledby="reader-lifecycle-access-title"
     >
-      <h3 id="reader-lifecycle-access-title" className="font-semibold">
+      <h3
+        id="reader-lifecycle-access-title"
+        ref={accessHeadingRef}
+        tabIndex={-1}
+        className="font-semibold"
+      >
         Estado de acceso
       </h3>
       <p>Estado de acceso: {record.access.state === 'active' ? 'Activo' : 'Deshabilitado'}</p>
@@ -543,6 +558,7 @@ function LifecycleAccessActions({
           : 'Deshabilitar revoca las sesiones activas. Rehabilitar el acceso no restaura esas sesiones.'}
       </p>
       <Button
+        ref={accessTriggerRef}
         variant="outline"
         disabled={busy || deletionSuspended}
         onClick={() => {
@@ -557,48 +573,78 @@ function LifecycleAccessActions({
         </p>
       ) : null}
       {status !== null ? <p role="status">{status}</p> : null}
-      {confirmation !== null ? (
-        <div
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby="reader-access-confirm-title"
-          aria-describedby="reader-access-confirm-description"
-          className="space-y-3 rounded-md border p-4"
-        >
-          <h4 id="reader-access-confirm-title" className="font-semibold">
-            Confirmar cambio de acceso
-          </h4>
-          <p id="reader-access-confirm-description">
-            {confirmation === 'disabled'
-              ? 'Deshabilitar impedirá el acceso al sitio y revocará las sesiones activas. No crea una solicitud de eliminación.'
-              : 'Rehabilitar devolverá el acceso al sitio, pero no restaurará las sesiones ya revocadas.'}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              autoFocus
-              disabled={busy}
-              onClick={() => {
-                const nextState = confirmation;
-                setConfirmation(null);
-                void updateAccess(nextState);
-              }}
-            >
+      <dialog
+        ref={confirmationDialogRef}
+        aria-labelledby="reader-access-confirm-title"
+        aria-describedby="reader-access-confirm-description"
+        onCancel={() => {
+          setConfirmation(null);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Tab') return;
+          const focusable = confirmationDialogRef.current?.querySelectorAll<HTMLElement>(
+            'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+          );
+          if (focusable === undefined || focusable.length === 0) return;
+          const first = focusable.item(0);
+          const last = focusable.item(focusable.length - 1);
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        }}
+        onClose={() => {
+          setConfirmation(null);
+          if (accessTriggerRef.current?.isConnected) {
+            accessTriggerRef.current.focus();
+          } else {
+            accessHeadingRef.current?.focus();
+          }
+        }}
+        className="m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-md overscroll-contain rounded-md border bg-background p-4 text-foreground shadow-lg backdrop:bg-black/50"
+      >
+        {confirmation !== null ? (
+          <div className="space-y-3">
+            <h4 id="reader-access-confirm-title" className="font-semibold">
+              Confirmar cambio de acceso
+            </h4>
+            <p id="reader-access-confirm-description">
               {confirmation === 'disabled'
-                ? 'Confirmar deshabilitación'
-                : 'Confirmar rehabilitación'}
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => {
-                setConfirmation(null);
-              }}
-            >
-              Cancelar
-            </Button>
+                ? 'Deshabilitar impedirá el acceso al sitio y revocará las sesiones activas. No crea una solicitud de eliminación.'
+                : 'Rehabilitar devolverá el acceso al sitio, pero no restaurará las sesiones ya revocadas.'}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  const nextState = confirmation;
+                  confirmationDialogRef.current?.close();
+                  setConfirmation(null);
+                  void updateAccess(nextState);
+                }}
+              >
+                {confirmation === 'disabled'
+                  ? 'Confirmar deshabilitación'
+                  : 'Confirmar rehabilitación'}
+              </Button>
+              <Button
+                ref={cancelButtonRef}
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  confirmationDialogRef.current?.close();
+                  setConfirmation(null);
+                }}
+              >
+                Cancelar
+              </Button>
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </dialog>
     </section>
   );
 }

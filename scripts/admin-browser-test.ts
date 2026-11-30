@@ -3255,7 +3255,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     const accessMutationCount = () => accessMutationRequests.length;
     page.on('request', countAccessMutation);
     await page.getByRole('button', { name: 'Deshabilitar acceso', exact: true }).click();
-    const accessConfirmation = page.getByRole('alertdialog', {
+    const accessConfirmation = page.getByRole('dialog', {
       name: 'Confirmar cambio de acceso',
     });
     await accessConfirmation.waitFor();
@@ -3273,7 +3273,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'cancelling access confirmation keeps current access unchanged',
     );
     await page.getByRole('button', { name: 'Deshabilitar acceso', exact: true }).click();
-    const confirmedDisableDialog = page.getByRole('alertdialog', {
+    const confirmedDisableDialog = page.getByRole('dialog', {
       name: 'Confirmar cambio de acceso',
     });
     await confirmedDisableDialog.waitFor();
@@ -3297,7 +3297,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await disabledReaderSession.arrayBuffer();
     await page.getByRole('button', { name: 'Rehabilitar acceso', exact: true }).click();
-    const rehabilitationConfirmation = page.getByRole('alertdialog', {
+    const rehabilitationConfirmation = page.getByRole('dialog', {
       name: 'Confirmar cambio de acceso',
     });
     await rehabilitationConfirmation.waitFor();
@@ -3340,6 +3340,107 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await rehabilitatedReaderLogin.arrayBuffer();
     page.off('request', countAccessMutation);
+
+    phase = 'Reader access dialog keyboard and mobile reflow';
+    await page.reload();
+    await visible(page, 'Detalle de usuario');
+    const desktopViewport = page.viewportSize();
+    await page.setViewportSize({ width: 360, height: 740 });
+    await selectTab(page, 'Acceso');
+    assert(
+      await page.evaluate<boolean>('document.documentElement.scrollWidth <= window.innerWidth'),
+      'Access reflows at 360px without page-level horizontal overflow',
+    );
+    for (const actionName of [
+      'Reenviar verificación',
+      'Iniciar cambio',
+      'Enviar recuperación',
+      'Desvincular Google',
+    ]) {
+      const action = page.getByRole('button', { name: actionName, exact: true });
+      await action.waitFor();
+      await action.scrollIntoViewIfNeeded();
+      const bounds = await action.boundingBox();
+      assert(
+        bounds !== null && bounds.x >= 0 && bounds.x + bounds.width <= 360,
+        `${actionName} remains reachable within the 360px viewport`,
+      );
+    }
+    await selectTab(page, 'Ciclo de vida');
+    assert(
+      await page.evaluate<boolean>('document.documentElement.scrollWidth <= window.innerWidth'),
+      'Lifecycle reflows at 360px without page-level horizontal overflow',
+    );
+    for (const actionName of ['Deshabilitar acceso', 'Crear solicitud']) {
+      const action = page.getByRole('button', { name: actionName, exact: true });
+      await action.waitFor();
+      await action.scrollIntoViewIfNeeded();
+      const bounds = await action.boundingBox();
+      assert(
+        bounds !== null && bounds.x >= 0 && bounds.x + bounds.width <= 360,
+        `${actionName} remains reachable within the 360px viewport`,
+      );
+    }
+    const accessTrigger = page.getByRole('button', { name: 'Deshabilitar acceso', exact: true });
+    await accessTrigger.focus();
+    await page.keyboard.press('Enter');
+    phase = 'native access confirmation opens';
+    const accessDialog = page.getByRole('dialog', { name: 'Confirmar cambio de acceso' });
+    await accessDialog.waitFor();
+    assert(
+      await page.evaluate<boolean>('document.querySelector("dialog")?.matches(":modal") === true'),
+      'access confirmation opens as a native modal dialog',
+    );
+    assert(
+      await page.evaluate<boolean>(`document.activeElement?.textContent?.trim() === 'Cancelar'`),
+      'keyboard opening focuses the safe cancel action',
+    );
+    phase = 'access modal contains keyboard focus';
+    await page.keyboard.press('Tab');
+    assert(
+      await page.evaluate<boolean>(
+        `document.activeElement?.textContent?.trim() === 'Confirmar deshabilitación'`,
+      ),
+      'Tab moves focus to the confirmation action inside the modal',
+    );
+    await page.keyboard.press('Tab');
+    assert(
+      await page.evaluate<boolean>(`document.activeElement?.textContent?.trim() === 'Cancelar'`),
+      'Tab wraps within the modal',
+    );
+    await page.keyboard.press('Shift+Tab');
+    phase = 'access modal wraps reverse keyboard focus';
+    assert(
+      await page.evaluate<boolean>(
+        `document.activeElement?.textContent?.trim() === 'Confirmar deshabilitación'`,
+      ),
+      'Shift+Tab wraps within the modal',
+    );
+    let escapedAccessMutationCount = 0;
+    const countCancellationMutation = (request: BrowserRequest) => {
+      if (
+        request.method() === 'PUT' &&
+        request.url().endsWith(`/v1/admin/users/${regularDetailId}/access`)
+      ) {
+        escapedAccessMutationCount++;
+      }
+    };
+    page.on('request', countCancellationMutation);
+    phase = 'Escape cancels access confirmation';
+    await page.keyboard.press('Escape');
+    await accessDialog.waitFor({ state: 'hidden' });
+    assert(
+      (await page.evaluate<string>('document.activeElement?.textContent?.trim() ?? ""')) ===
+        'Deshabilitar acceso',
+      'Escape restores focus to the access trigger',
+    );
+    assert(escapedAccessMutationCount === 0, 'Escape cancels without changing Reader access');
+    page.off('request', countCancellationMutation);
+    assert(
+      await page.evaluate<boolean>('document.documentElement.scrollWidth <= window.innerWidth'),
+      'Lifecycle remains free of page-level horizontal overflow after modal close',
+    );
+    if (desktopViewport !== null) await page.setViewportSize(desktopViewport);
 
     const deletionNote = 'Browser acceptance private decision note';
     await page.getByLabel('Nota (opcional)', { exact: true }).fill(deletionNote);
