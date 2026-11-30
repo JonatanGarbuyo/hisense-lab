@@ -1,14 +1,15 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useGetOne } from 'ra-core';
 import type { ReactNode } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
-import type { AdminReaderDetail } from './generated/contracts.js';
+import type { AccountDetails, AdminReaderDetail } from './generated/contracts.js';
 import {
   adminForceReaderEmailVerification,
   adminSetReaderAccess,
   adminReaderActivity,
   adminRequestReaderMessage,
+  adminUserAccountDetails,
   ApiError,
 } from './api.js';
 import { RecordField } from './kit/components/admin/record-field.js';
@@ -17,7 +18,15 @@ import { EmailChangeActions } from './email-change-actions.js';
 import { DeletionRequestActions } from './deletion-request-actions.js';
 import { SocialIdentityActions } from './social-identity-actions.js';
 import { ReaderSessions } from './reader-sessions.js';
-import { Button } from './kit/components/ui/button.js';
+import { Button, buttonVariants } from './kit/components/ui/button.js';
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from './kit/components/ui/card.js';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './kit/components/ui/tabs.js';
 
 function DetailState({ children }: { children: ReactNode }) {
@@ -39,6 +48,157 @@ function listSearch(state: unknown): string {
 
 function BackToUsers({ search }: { search: string }) {
   return <Link to={{ pathname: '/users', search }}>Volver a la lista</Link>;
+}
+
+function SummaryRow({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: ReactNode;
+  detail?: string;
+}) {
+  return (
+    <div className="grid gap-1 border-b py-3 last:border-b-0 sm:grid-cols-[minmax(11rem,1fr)_minmax(0,2fr)] sm:gap-4">
+      <dt className="font-medium">{label}</dt>
+      <dd className="min-w-0 break-words">
+        {value}
+        {detail !== undefined ? (
+          <p className="mt-1 text-sm text-muted-foreground">{detail}</p>
+        ) : null}
+      </dd>
+    </div>
+  );
+}
+
+function accountDetailValue(value: string | null): string {
+  return value === null || value.trim().length === 0 ? 'Sin datos' : value;
+}
+
+function UserSummary({
+  record,
+  accountDetails,
+  accountDetailsError,
+  accountDetailsLoading,
+  retryAccountDetails,
+  navigationState,
+}: {
+  record: AdminReaderDetail;
+  accountDetails: AccountDetails | undefined;
+  accountDetailsError: boolean;
+  accountDetailsLoading: boolean;
+  retryAccountDetails: () => void;
+  navigationState: { fromList: string } | undefined;
+}) {
+  const accessState = record.access.state === 'active' ? 'Activo' : 'Deshabilitado';
+  const effectiveAccess =
+    record.access.effectiveState === 'active'
+      ? 'Permitido'
+      : record.access.effectiveState === 'suspended'
+        ? 'Suspendido'
+        : 'Bloqueado';
+  const deletionState =
+    record.deletionState === 'pending_review'
+      ? 'Pendiente de revisión'
+      : record.deletionState === 'approved'
+        ? 'Aprobada'
+        : 'Sin solicitud activa';
+  const fullName = [accountDetails?.firstName, accountDetails?.lastName]
+    .filter((part): part is string => part !== null && part !== undefined && part.trim().length > 0)
+    .join(' ');
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>Estado de la cuenta</CardTitle>
+          <CardDescription>
+            La verificación del correo, el estado de cuenta y el acceso efectivo son datos
+            distintos.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <dl className="divide-y">
+            <SummaryRow
+              label="Correo electrónico"
+              value={record.email}
+              detail={record.emailVerified ? 'Correo verificado' : 'Correo sin verificar'}
+            />
+            <SummaryRow label="Estado de la cuenta" value={accessState} />
+            <SummaryRow label="Solicitud de eliminación" value={deletionState} />
+            <SummaryRow
+              label="Acceso efectivo"
+              value={effectiveAccess}
+              detail="Describe el acceso al sitio; no garantiza que el usuario pueda iniciar sesión."
+            />
+          </dl>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Datos de cuenta</CardTitle>
+          <CardDescription>
+            {fullName.length > 0 ? fullName : 'Datos personales opcionales'}
+          </CardDescription>
+          <CardAction>
+            <Link
+              className={buttonVariants({ variant: 'outline' })}
+              to={`/users/${encodeURIComponent(record.id)}/edit`}
+              state={navigationState}
+            >
+              Editar datos de cuenta
+            </Link>
+          </CardAction>
+        </CardHeader>
+        <CardContent>
+          {accountDetailsLoading ? (
+            <p role="status">Cargando datos de cuenta…</p>
+          ) : accountDetailsError ? (
+            <div role="alert" className="flex flex-col items-start gap-2">
+              <p>No pudimos cargar los datos de cuenta. Tu sesión se conserva.</p>
+              <Button variant="outline" onClick={retryAccountDetails}>
+                Reintentar datos de cuenta
+              </Button>
+            </div>
+          ) : (
+            <dl className="divide-y">
+              <SummaryRow
+                label="Nombre"
+                value={accountDetailValue(accountDetails?.firstName ?? null)}
+              />
+              <SummaryRow
+                label="Apellidos"
+                value={accountDetailValue(accountDetails?.lastName ?? null)}
+              />
+              <SummaryRow
+                label="Fecha de nacimiento"
+                value={accountDetailValue(accountDetails?.birthDate ?? null)}
+              />
+              <SummaryRow
+                label="Teléfono"
+                value={accountDetailValue(accountDetails?.phone ?? null)}
+              />
+              <SummaryRow
+                label="Referencia de imagen"
+                value={accountDetailValue(accountDetails?.image ?? null)}
+              />
+              <SummaryRow
+                label="Alta"
+                value={new Intl.DateTimeFormat('es').format(new Date(record.summary.createdAt))}
+              />
+              <SummaryRow label="Rol" value={record.role} />
+              <SummaryRow
+                label="Identificador"
+                value={<span className="text-sm text-muted-foreground">{record.id}</span>}
+              />
+            </dl>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
 }
 
 function Activity({ userId }: { userId: string }) {
@@ -363,6 +523,13 @@ export function UsersShow() {
     { id: id ?? '' },
     { enabled: validId, retry: false, staleTime: 0 },
   );
+  const accountDetails = useQuery({
+    queryKey: ['admin-user-account-details', id],
+    queryFn: ({ signal }) => adminUserAccountDetails(id ?? '', signal),
+    enabled: validId,
+    retry: false,
+    staleTime: 0,
+  });
 
   if (!validId) {
     return (
@@ -430,12 +597,22 @@ export function UsersShow() {
 
   return (
     <Show
-      title="Detalle de usuario"
+      title={<span className="text-sm font-medium text-muted-foreground">Detalle de usuario</span>}
       actions={false}
       disableBreadcrumb
       queryOptions={{ enabled: false, initialData: query.data }}
     >
       <div className="flex min-w-0 flex-col gap-6">
+        <h2 className="sr-only">Detalle de usuario</h2>
+        <header className="min-w-0">
+          <h1 className="break-all text-2xl font-semibold tracking-tight sm:text-3xl">
+            {query.data.email}
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Cuenta de usuario · alta{' '}
+            {new Intl.DateTimeFormat('es').format(new Date(query.data.summary.createdAt))}
+          </p>
+        </header>
         <Tabs
           key={id}
           value={activeTab}
@@ -456,20 +633,15 @@ export function UsersShow() {
             </TabsList>
           </div>
           <TabsContent value="summary" className="space-y-4 pt-4">
-            <RecordField source="id" label="Identificador" />
-            <RecordField source="email" label="Correo electrónico" />
-            <RecordField
-              label="Verificación"
-              render={(record) =>
-                record.emailVerified ? 'Correo verificado' : 'Correo sin verificar'
-              }
-            />
-            <RecordField source="role" label="Rol" />
-            <RecordField<AdminReaderDetail>
-              label="Alta"
-              render={(record) =>
-                new Intl.DateTimeFormat('es').format(new Date(record.summary.createdAt))
-              }
+            <UserSummary
+              record={query.data}
+              accountDetails={accountDetails.data}
+              accountDetailsError={accountDetails.error !== null}
+              accountDetailsLoading={accountDetails.isPending || accountDetails.isFetching}
+              retryAccountDetails={() => {
+                void accountDetails.refetch();
+              }}
+              navigationState={navigationState}
             />
           </TabsContent>
           <TabsContent value="access" className="space-y-4 pt-4">
@@ -567,11 +739,6 @@ export function UsersShow() {
             <Activity userId={id} />
           </TabsContent>
         </Tabs>
-        <p>
-          <Link to={`/users/${encodeURIComponent(id)}/edit`} state={navigationState}>
-            Editar datos de cuenta
-          </Link>
-        </p>
         <p>
           <BackToUsers search={search} />
         </p>
