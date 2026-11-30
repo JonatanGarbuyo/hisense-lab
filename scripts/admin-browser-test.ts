@@ -1947,8 +1947,8 @@ export async function runAdminBrowserTest(): Promise<void> {
       }
       await route.continue();
     });
-    phase = 'Reader email-change lifecycle controls';
-    await selectTab(page, 'Ciclo de vida');
+    phase = 'Reader email-change Access controls';
+    await selectTab(page, 'Acceso');
     phase = 'Reader email-change render pending state';
     await page
       .getByText('No hay una solicitud de cambio de correo pendiente.', { exact: true })
@@ -2009,7 +2009,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       ),
       'committed detail refresh projects the new pending email-change workflow',
     );
-    await selectTab(page, 'Ciclo de vida');
+    await selectTab(page, 'Acceso');
     assert(
       emailChangeKeys.length === 2 &&
         emailChangeKeys[0] !== '' &&
@@ -2084,7 +2084,7 @@ export async function runAdminBrowserTest(): Promise<void> {
         replacementBody.revision === 1,
       'replacement supersedes the prior workflow with a new safe workflow',
     );
-    await selectTab(page, 'Ciclo de vida');
+    await selectTab(page, 'Acceso');
     const canonicalAfterReplace = await http(
       `/v1/admin/users/${encodeURIComponent(emailChangeReaderId)}`,
       {
@@ -2103,7 +2103,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.reload();
     await visible(page, 'Detalle de usuario');
-    await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).click();
+    await page.getByRole('tab', { name: 'Acceso', exact: true }).click();
     await page.getByText('Disponible para reenviar', { exact: true }).waitFor();
     const resendRequest = page.waitForRequest(
       (request) =>
@@ -2130,7 +2130,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.reload();
     await visible(page, 'Detalle de usuario');
-    await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).click();
+    await page.getByRole('tab', { name: 'Acceso', exact: true }).click();
     await page.getByText('qa-email-change-replacement@example.com', { exact: true }).waitFor();
     await page.getByText('Revisión del workflow', { exact: true }).waitFor();
     assert(
@@ -2321,7 +2321,10 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByRole('link', { name: 'Ver detalle', exact: true }).click();
     phase = 'regular Reader detail fields';
     await visible(page, 'Detalle de usuario');
+    await selectTab(page, 'Resumen');
+    phase = 'regular Reader summary canonical email';
     await page.getByText(regular, { exact: true }).waitFor();
+    phase = 'regular Reader summary verification';
     await page.getByText('Correo verificado', { exact: true }).waitFor();
     await page.getByText('Identificador', { exact: true }).waitFor();
     await page.getByText('Rol', { exact: true }).waitFor();
@@ -2337,13 +2340,52 @@ export async function runAdminBrowserTest(): Promise<void> {
         'Resumen|Acceso|Sesiones|Ciclo de vida|Actividad',
       'Reader detail exposes the approved tab order',
     );
+    phase = 'regular Reader Access operations';
     await selectTab(page, 'Acceso');
-    await page.getByText('Permitido', { exact: true }).waitFor();
-    await page.getByText('Contraseña', { exact: false }).waitFor();
+    await page.getByRole('heading', { name: 'Correo y verificación', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Contraseña y recuperación', exact: true }).waitFor();
+    const accessPanelText = await page.getByRole('tabpanel').innerText();
+    const accessSectionOrder = [
+      'Correo y verificación',
+      'Cambio de correo electrónico',
+      'Contraseña y recuperación',
+      'Proveedores vinculados',
+    ].map((heading) => accessPanelText.indexOf(heading));
+    assert(
+      accessSectionOrder.every((index) => index >= 0) &&
+        accessSectionOrder.every(
+          (index, position) => position === 0 || index > (accessSectionOrder[position - 1] ?? -1),
+        ),
+      'Access presents email, email change, password recovery and providers in the approved order',
+    );
+    assert(
+      !(await page.getByRole('button', { name: 'Deshabilitar acceso', exact: true }).count()) &&
+        !(await page.getByRole('button', { name: 'Rehabilitar acceso', exact: true }).count()),
+      'account lifecycle operations are absent from Access',
+    );
     assert(
       (await page.getByRole('link', { name: 'Editar datos de cuenta', exact: true }).count()) === 0,
       'Account Details edit is located only in Summary',
     );
+    await selectTab(page, 'Ciclo de vida');
+    await page.getByRole('heading', { name: 'Estado de acceso', exact: true }).waitFor();
+    const lifecyclePanelText = await page.getByRole('tabpanel').innerText();
+    assert(
+      lifecyclePanelText.includes('Deshabilitar revoca las sesiones activas') &&
+        lifecyclePanelText.includes('Solicitud de eliminación') &&
+        !lifecyclePanelText.includes('Cambio de correo electrónico') &&
+        !lifecyclePanelText.includes('Proveedores vinculados'),
+      'Lifecycle pairs access status with its consequence and keeps deletion separate from credential/provider operations',
+    );
+    assert(
+      await page.getByRole('button', { name: 'Deshabilitar acceso', exact: true }).isVisible(),
+      'active account lifecycle control appears beside its state and consequence',
+    );
+    assert(
+      (await page.getByRole('button', { name: 'Crear solicitud', exact: true }).count()) === 1,
+      'deletion request remains a distinct lifecycle operation',
+    );
+    await selectTab(page, 'Acceso');
     const uiSessionsResponse = page.waitForResponse(
       (response) =>
         response.request().method() === 'GET' &&
@@ -2648,8 +2690,9 @@ export async function runAdminBrowserTest(): Promise<void> {
     await selectTab(page, 'Ciclo de vida');
     phase = 'deletion lifecycle panel visible';
     await page.getByRole('heading', { name: 'Solicitud de eliminación', exact: true }).waitFor();
+    await selectTab(page, 'Acceso');
     phase = 'social association safe projection';
-    await page.getByRole('heading', { name: 'Identidades sociales', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Proveedores vinculados', exact: true }).waitFor();
     await page
       .getByText('external-google-a-secret', { exact: true })
       .waitFor()
@@ -2706,9 +2749,9 @@ export async function runAdminBrowserTest(): Promise<void> {
     phase = 'reload unverified Reader detail';
     await page.reload();
     await visible(page, 'Detalle de usuario');
-    await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).waitFor();
-    phase = 'select lifecycle for unverified Reader';
-    await selectTab(page, 'Ciclo de vida');
+    await page.getByRole('tab', { name: 'Acceso', exact: true }).waitFor();
+    phase = 'select Access for unverified Reader';
+    await selectTab(page, 'Acceso');
     const unverifiedCard = page.locator('li').filter({ hasText: facebookAssociation });
     phase = 'open unverified social unlink dialog';
     await unverifiedCard
@@ -2737,9 +2780,9 @@ export async function runAdminBrowserTest(): Promise<void> {
     phase = 'reload verified Reader detail after unverified copy';
     await page.reload();
     await visible(page, 'Detalle de usuario');
-    await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).waitFor();
-    phase = 'select lifecycle after restoring verified email';
-    await selectTab(page, 'Ciclo de vida');
+    await page.getByRole('tab', { name: 'Acceso', exact: true }).waitFor();
+    phase = 'select Access after restoring verified email';
+    await selectTab(page, 'Acceso');
     phase = 'open no-op unlink confirmation';
     const noOpCard = page.locator('li').filter({ hasText: noOpAssociation });
     await noOpCard.getByRole('button', { name: 'Desvincular Google', exact: true }).click();
@@ -2893,7 +2936,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     const socialDeletion = (await deletionForSocial.json()) as { requestId: string };
     await page.reload();
     await visible(page, 'Detalle de usuario');
-    await selectTab(page, 'Ciclo de vida');
+    await selectTab(page, 'Acceso');
     phase = 'social unlink blocked by active deletion';
     const facebookCardDuringDeletion = page.locator('li').filter({ hasText: facebookAssociation });
     await facebookCardDuringDeletion
@@ -2938,7 +2981,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     assert(cancelSocialDeletion.status === 200, 'social test deletion suspension is cancelled');
     await page.reload();
     await visible(page, 'Detalle de usuario');
-    await selectTab(page, 'Ciclo de vida');
+    await selectTab(page, 'Acceso');
 
     phase = 'social unlink stale account ETag';
     const beforeStaleAccess = await http(`/v1/admin/users/${encodeURIComponent(regularDetailId)}`, {
@@ -2993,7 +3036,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     phase = 'social unlink required account ETag';
     await page.reload();
     await visible(page, 'Detalle de usuario');
-    await selectTab(page, 'Ciclo de vida');
+    await selectTab(page, 'Acceso');
     let stripIfMatchOnce = true;
     await page.route(
       `**/v1/admin/users/${regularDetailId}/social-identities/${facebookAssociation}`,
@@ -3069,8 +3112,8 @@ export async function runAdminBrowserTest(): Promise<void> {
     await activeReaderSession.arrayBuffer();
     await page.reload();
     await visible(page, 'Detalle de usuario');
-    await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).waitFor();
-    await selectTab(page, 'Ciclo de vida');
+    await page.getByRole('tab', { name: 'Acceso', exact: true }).waitFor();
+    await selectTab(page, 'Acceso');
     const unlinkKeys: string[] = [];
     const unlinkEtags: string[] = [];
     let hideCommittedResponseOnce = true;
@@ -3155,7 +3198,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.reload();
     await visible(page, 'Detalle de usuario');
-    await selectTab(page, 'Ciclo de vida');
+    await selectTab(page, 'Acceso');
     const lastSocialCard = page.locator('li').filter({ hasText: finalGoogleAssociation });
     await lastSocialCard.getByRole('button', { name: 'Desvincular Google', exact: true }).click();
     const lastMethodDialog = page.getByRole('alertdialog', {
@@ -3182,8 +3225,222 @@ export async function runAdminBrowserTest(): Promise<void> {
     await sql(
       `INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at)
        SELECT '${crypto.randomUUID()}', '${regularDetailId}', 'credential', '${regularDetailId}', password, created_at, updated_at
-       FROM account WHERE provider_id = 'credential' AND user_id <> '${regularDetailId}' LIMIT 1`,
+        FROM account WHERE provider_id = 'credential' AND user_id <> '${regularDetailId}' LIMIT 1`,
     );
+    phase = 'Reader access lifecycle confirmation and session effects';
+    await page.reload();
+    await visible(page, 'Detalle de usuario');
+    await selectTab(page, 'Ciclo de vida');
+    const accessLogin = await http('/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: regular, password }),
+    });
+    assert(accessLogin.status === 200, 'Reader session can be established before access disable');
+    const accessReaderCookie = accessLogin.headers.get('set-cookie')?.split(';')[0];
+    assert(
+      accessReaderCookie !== undefined && accessReaderCookie.length > 0,
+      'Reader session cookie is available for access lifecycle assertion',
+    );
+    await accessLogin.arrayBuffer();
+    const accessMutationRequests: string[] = [];
+    const countAccessMutation = (request: BrowserRequest) => {
+      if (
+        request.method() === 'PUT' &&
+        request.url().endsWith(`/v1/admin/users/${regularDetailId}/access`)
+      ) {
+        accessMutationRequests.push(request.url());
+      }
+    };
+    const accessMutationCount = () => accessMutationRequests.length;
+    page.on('request', countAccessMutation);
+    await page.getByRole('button', { name: 'Deshabilitar acceso', exact: true }).click();
+    const accessConfirmation = page.getByRole('dialog', {
+      name: 'Confirmar cambio de acceso',
+    });
+    await accessConfirmation.waitFor();
+    const disableConfirmationText = await accessConfirmation.innerText();
+    assert(
+      disableConfirmationText.includes('revocará las sesiones activas') &&
+        disableConfirmationText.includes('No crea una solicitud de eliminación'),
+      'disable confirmation explains the access effect separately from deletion',
+    );
+    assert(accessMutationCount() === 0, 'opening access confirmation does not mutate the Reader');
+    await accessConfirmation.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    assert(
+      accessMutationCount() === 0 &&
+        (await page.getByRole('button', { name: 'Deshabilitar acceso', exact: true }).isVisible()),
+      'cancelling access confirmation keeps current access unchanged',
+    );
+    await page.getByRole('button', { name: 'Deshabilitar acceso', exact: true }).click();
+    const confirmedDisableDialog = page.getByRole('dialog', {
+      name: 'Confirmar cambio de acceso',
+    });
+    await confirmedDisableDialog.waitFor();
+    const disableRequest = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' &&
+        response.url().endsWith(`/v1/admin/users/${regularDetailId}/access`),
+    );
+    await confirmedDisableDialog
+      .getByRole('button', { name: 'Confirmar deshabilitación', exact: true })
+      .click();
+    assert((await disableRequest).status() === 200, 'confirmed access disable succeeds');
+    assert(accessMutationCount() === 1, 'confirmation sends one access state mutation');
+    await page.getByText('Acceso deshabilitado.', { exact: true }).waitFor();
+    const disabledReaderSession = await http('/v1/me', {
+      headers: { cookie: accessReaderCookie },
+    });
+    assert(
+      disabledReaderSession.status === 401,
+      'disabling access revokes the existing Reader session',
+    );
+    await disabledReaderSession.arrayBuffer();
+    await page.getByRole('button', { name: 'Rehabilitar acceso', exact: true }).click();
+    const rehabilitationConfirmation = page.getByRole('dialog', {
+      name: 'Confirmar cambio de acceso',
+    });
+    await rehabilitationConfirmation.waitFor();
+    assert(
+      (await rehabilitationConfirmation.innerText()).includes(
+        'no restaurará las sesiones ya revocadas',
+      ),
+      'rehabilitation confirmation states that revoked sessions are not restored',
+    );
+    const rehabilitationRequest = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' &&
+        response.url().endsWith(`/v1/admin/users/${regularDetailId}/access`),
+    );
+    await rehabilitationConfirmation
+      .getByRole('button', { name: 'Confirmar rehabilitación', exact: true })
+      .click();
+    assert(
+      (await rehabilitationRequest).status() === 200,
+      'confirmed access rehabilitation succeeds',
+    );
+    assert(accessMutationCount() === 2, 'rehabilitation follows its own confirmation');
+    await page.getByRole('button', { name: 'Deshabilitar acceso', exact: true }).waitFor();
+    const priorSessionAfterRehabilitation = await http('/v1/me', {
+      headers: { cookie: accessReaderCookie },
+    });
+    assert(
+      priorSessionAfterRehabilitation.status === 401,
+      'rehabilitation does not restore the previously revoked Reader session',
+    );
+    await priorSessionAfterRehabilitation.arrayBuffer();
+    const rehabilitatedReaderLogin = await http('/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: regular, password }),
+    });
+    assert(
+      rehabilitatedReaderLogin.status === 200,
+      'Reader can establish a new session after rehabilitation',
+    );
+    await rehabilitatedReaderLogin.arrayBuffer();
+    page.off('request', countAccessMutation);
+
+    phase = 'Reader access dialog keyboard and mobile reflow';
+    await page.reload();
+    await visible(page, 'Detalle de usuario');
+    const desktopViewport = page.viewportSize();
+    await page.setViewportSize({ width: 360, height: 740 });
+    await selectTab(page, 'Acceso');
+    assert(
+      await page.evaluate<boolean>('document.documentElement.scrollWidth <= window.innerWidth'),
+      'Access reflows at 360px without page-level horizontal overflow',
+    );
+    for (const actionName of [
+      'Reenviar verificación',
+      'Iniciar cambio',
+      'Enviar recuperación',
+      'Desvincular Google',
+    ]) {
+      const action = page.getByRole('button', { name: actionName, exact: true });
+      await action.waitFor();
+      await action.scrollIntoViewIfNeeded();
+      const bounds = await action.boundingBox();
+      assert(
+        bounds !== null && bounds.x >= 0 && bounds.x + bounds.width <= 360,
+        `${actionName} remains reachable within the 360px viewport`,
+      );
+    }
+    await selectTab(page, 'Ciclo de vida');
+    assert(
+      await page.evaluate<boolean>('document.documentElement.scrollWidth <= window.innerWidth'),
+      'Lifecycle reflows at 360px without page-level horizontal overflow',
+    );
+    for (const actionName of ['Deshabilitar acceso', 'Crear solicitud']) {
+      const action = page.getByRole('button', { name: actionName, exact: true });
+      await action.waitFor();
+      await action.scrollIntoViewIfNeeded();
+      const bounds = await action.boundingBox();
+      assert(
+        bounds !== null && bounds.x >= 0 && bounds.x + bounds.width <= 360,
+        `${actionName} remains reachable within the 360px viewport`,
+      );
+    }
+    const accessTrigger = page.getByRole('button', { name: 'Deshabilitar acceso', exact: true });
+    await accessTrigger.focus();
+    await page.keyboard.press('Enter');
+    phase = 'native access confirmation opens';
+    const accessDialog = page.getByRole('dialog', { name: 'Confirmar cambio de acceso' });
+    await accessDialog.waitFor();
+    assert(
+      await page.evaluate<boolean>('document.querySelector("dialog")?.matches(":modal") === true'),
+      'access confirmation opens as a native modal dialog',
+    );
+    assert(
+      await page.evaluate<boolean>(`document.activeElement?.textContent?.trim() === 'Cancelar'`),
+      'keyboard opening focuses the safe cancel action',
+    );
+    phase = 'access modal contains keyboard focus';
+    await page.keyboard.press('Tab');
+    assert(
+      await page.evaluate<boolean>(
+        `document.activeElement?.textContent?.trim() === 'Confirmar deshabilitación'`,
+      ),
+      'Tab moves focus to the confirmation action inside the modal',
+    );
+    await page.keyboard.press('Tab');
+    assert(
+      await page.evaluate<boolean>(`document.activeElement?.textContent?.trim() === 'Cancelar'`),
+      'Tab wraps within the modal',
+    );
+    await page.keyboard.press('Shift+Tab');
+    phase = 'access modal wraps reverse keyboard focus';
+    assert(
+      await page.evaluate<boolean>(
+        `document.activeElement?.textContent?.trim() === 'Confirmar deshabilitación'`,
+      ),
+      'Shift+Tab wraps within the modal',
+    );
+    let escapedAccessMutationCount = 0;
+    const countCancellationMutation = (request: BrowserRequest) => {
+      if (
+        request.method() === 'PUT' &&
+        request.url().endsWith(`/v1/admin/users/${regularDetailId}/access`)
+      ) {
+        escapedAccessMutationCount++;
+      }
+    };
+    page.on('request', countCancellationMutation);
+    phase = 'Escape cancels access confirmation';
+    await page.keyboard.press('Escape');
+    await accessDialog.waitFor({ state: 'hidden' });
+    assert(
+      (await page.evaluate<string>('document.activeElement?.textContent?.trim() ?? ""')) ===
+        'Deshabilitar acceso',
+      'Escape restores focus to the access trigger',
+    );
+    assert(escapedAccessMutationCount === 0, 'Escape cancels without changing Reader access');
+    page.off('request', countCancellationMutation);
+    assert(
+      await page.evaluate<boolean>('document.documentElement.scrollWidth <= window.innerWidth'),
+      'Lifecycle remains free of page-level horizontal overflow after modal close',
+    );
+    if (desktopViewport !== null) await page.setViewportSize(desktopViewport);
 
     const deletionNote = 'Browser acceptance private decision note';
     await page.getByLabel('Nota (opcional)', { exact: true }).fill(deletionNote);
@@ -3265,7 +3522,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     const accessPage = await page.context().newPage();
     await accessPage.goto(`${base}/admin/users/${encodeURIComponent(regularDetailId)}`);
     await visible(accessPage, 'Detalle de usuario');
-    await selectTab(accessPage, 'Acceso');
+    await selectTab(accessPage, 'Ciclo de vida');
     assert(
       await accessPage
         .getByRole('button', { name: 'Deshabilitar acceso', exact: true })
@@ -3288,10 +3545,12 @@ export async function runAdminBrowserTest(): Promise<void> {
       activeAfterAccessBody.deletionState === 'pending_review',
       'access-control check leaves deletion workflow active',
     );
+    await selectTab(page, 'Acceso');
     assert(
       await page.getByRole('button', { name: 'Iniciar cambio', exact: true }).isDisabled(),
       'active deletion blocks email changes',
     );
+    await selectTab(page, 'Ciclo de vida');
     phase = 'deletion decision note and transition';
     await page
       .getByLabel('Nota (obligatoria para aprobar o rechazar)', { exact: true })
@@ -3394,8 +3653,8 @@ export async function runAdminBrowserTest(): Promise<void> {
     phase = 'rejection reload restoration';
     await page.reload();
     await visible(page, 'Detalle de usuario');
-    await page.getByRole('tab', { name: 'Acceso', exact: true }).click();
-    await page.getByText('Permitido', { exact: true }).waitFor();
+    await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).click();
+    await page.getByText(/^Acceso efectivo:\s*Permitido$/).waitFor();
     assert(
       (await page.locator('body').innerText()).includes('Activo'),
       'rejection restores active access after reload',

@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useGetOne } from 'ra-core';
 import type { ReactNode } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
@@ -12,7 +12,6 @@ import {
   adminUserAccountDetails,
   ApiError,
 } from './api.js';
-import { RecordField } from './kit/components/admin/record-field.js';
 import { Show } from './kit/components/admin/show.js';
 import { EmailChangeActions } from './email-change-actions.js';
 import { DeletionRequestActions } from './deletion-request-actions.js';
@@ -288,9 +287,18 @@ function messageWorkflowState(
     : `Correo programado. Podrás reenviar en ${String(remaining)} s.`;
 }
 
-function AccessActions({ record, refresh }: { record: AdminReaderDetail; refresh: () => void }) {
+function AccessActions({
+  record,
+  refresh,
+  children,
+}: {
+  record: AdminReaderDetail;
+  refresh: () => void;
+  children: ReactNode;
+}) {
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<string | null>(null);
+  const [emailStatus, setEmailStatus] = useState<string | null>(null);
+  const [recoveryStatus, setRecoveryStatus] = useState<string | null>(null);
   const [messageKeys, setMessageKeys] = useState<Partial<Record<ReaderMessageKind, string>>>({});
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -304,6 +312,7 @@ function AccessActions({ record, refresh }: { record: AdminReaderDetail; refresh
   const run = async (
     action: () => Promise<unknown>,
     success: string,
+    setStatus: (status: string | null) => void,
     handleError?: (error: unknown) => boolean,
   ) => {
     setBusy(true);
@@ -353,23 +362,26 @@ function AccessActions({ record, refresh }: { record: AdminReaderDetail; refresh
   };
   const requestMessage = (kind: ReaderMessageKind, success: string) => {
     const key = messageKeys[kind] ?? crypto.randomUUID();
+    const setMessageStatus = kind === 'email-verification' ? setEmailStatus : setRecoveryStatus;
     setMessageKeys((current) => ({ ...current, [kind]: key }));
+    setMessageStatus('');
     void run(
       () => adminRequestReaderMessage(record.id, kind, key),
       success,
+      setMessageStatus,
       (error) => {
         if (
           error instanceof ApiError &&
           error.status === 503 &&
           error.code === 'delivery-scheduling-failed'
         ) {
-          setStatus(
+          setMessageStatus(
             'No pudimos programar el envío. Reintenta con el mismo intento para evitar un duplicado.',
           );
           return true;
         }
         if (error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
-          setStatus(
+          setMessageStatus(
             'No recibimos respuesta. Reintenta con el mismo intento para comprobar el resultado.',
           );
           return true;
@@ -383,29 +395,6 @@ function AccessActions({ record, refresh }: { record: AdminReaderDetail; refresh
   };
   const hasPassword = record.methods.some((method) => method.type === 'password');
   const deletionSuspended = record.deletionState !== null;
-  const updateAccess = async (state: 'active' | 'disabled') => {
-    setBusy(true);
-    setStatus(null);
-    try {
-      await adminSetReaderAccess(record.id, state, record.revision);
-      setStatus(state === 'disabled' ? 'Acceso deshabilitado.' : 'Acceso rehabilitado.');
-      refresh();
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 412 && error.code === 'stale-revision') {
-        setStatus('El usuario cambió. Actualiza los datos antes de reintentar.');
-      } else if (
-        error instanceof ApiError &&
-        error.status === 409 &&
-        error.code === 'active-deletion-request'
-      ) {
-        setStatus('El acceso no puede cambiar durante una solicitud de eliminación activa.');
-      } else {
-        setStatus('No pudimos cambiar el acceso. Inténtalo de nuevo.');
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
   const verificationWorkflow = messageWorkflow(record, 'email-verification');
   const recoveryWorkflow = messageWorkflow(record, 'password-recovery');
   const verificationCooldown = cooldownSeconds(record, 'email-verification', now);
@@ -415,65 +404,60 @@ function AccessActions({ record, refresh }: { record: AdminReaderDetail; refresh
   const recoveryLocked =
     recoveryWorkflow?.state !== 'scheduling-failed' && recoveryCooldown !== null;
   return (
-    <div className="space-y-3 rounded-md border p-4">
-      <h3 className="font-semibold">Estado de acceso</h3>
-      <p>Estado de acceso: {record.access.state === 'active' ? 'Activo' : 'Deshabilitado'}</p>
-      <p>
-        Acceso efectivo:{' '}
-        {record.access.effectiveState === 'active'
-          ? 'Permitido'
-          : record.access.effectiveState === 'suspended'
-            ? 'Suspendido'
-            : 'Bloqueado'}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        {record.access.state === 'active' ? (
-          <Button
-            variant="outline"
-            disabled={busy || deletionSuspended}
-            onClick={() => void updateAccess('disabled')}
-          >
-            Deshabilitar acceso
-          </Button>
-        ) : (
-          <Button
-            variant="outline"
-            disabled={busy || deletionSuspended}
-            onClick={() => void updateAccess('active')}
-          >
-            Rehabilitar acceso
-          </Button>
-        )}
-      </div>
-      {deletionSuspended ? (
-        <p role="status">
-          Los cambios de acceso están bloqueados mientras la solicitud esté activa.
+    <div className="space-y-4">
+      <section className="space-y-3 rounded-md border p-4" aria-labelledby="reader-email-title">
+        <h3 id="reader-email-title" className="font-semibold">
+          Correo y verificación
+        </h3>
+        <p>
+          Correo canónico: <strong className="break-all">{record.email}</strong>
         </p>
-      ) : null}
-      <h3 className="font-semibold">Acciones de correo</h3>
-      <div className="flex flex-wrap gap-2">
-        {!record.emailVerified ? (
+        <p>{record.emailVerified ? 'Correo verificado' : 'Correo sin verificar'}</p>
+        <div className="flex flex-wrap gap-2">
+          {!record.emailVerified ? (
+            <Button
+              disabled={busy || deletionSuspended}
+              onClick={() =>
+                void run(
+                  () => adminForceReaderEmailVerification(record.id, record.revision),
+                  'Correo marcado como verificado.',
+                  setEmailStatus,
+                )
+              }
+            >
+              Marcar correo como verificado
+            </Button>
+          ) : null}
           <Button
-            disabled={busy || deletionSuspended}
-            onClick={() =>
-              void run(
-                () => adminForceReaderEmailVerification(record.id, record.revision),
-                'Correo marcado como verificado.',
-              )
-            }
+            variant="outline"
+            disabled={busy || deletionSuspended || record.emailVerified || verificationLocked}
+            onClick={() => {
+              requestMessage('email-verification', 'Correo de verificación programado.');
+            }}
           >
-            Marcar correo como verificado
+            Reenviar verificación
           </Button>
+        </div>
+        {verificationWorkflow !== undefined ? (
+          <p role="status">{messageWorkflowState(record, 'email-verification', now)}</p>
         ) : null}
-        <Button
-          variant="outline"
-          disabled={busy || deletionSuspended || record.emailVerified || verificationLocked}
-          onClick={() => {
-            requestMessage('email-verification', 'Correo de verificación programado.');
-          }}
-        >
-          Reenviar verificación
-        </Button>
+        {emailStatus !== null && emailStatus.length > 0 ? <p role="status">{emailStatus}</p> : null}
+        {deletionSuspended ? (
+          <p role="status">
+            Las operaciones de correo están bloqueadas durante la suspensión por eliminación.
+          </p>
+        ) : null}
+      </section>
+      {children}
+      <section className="space-y-3 rounded-md border p-4" aria-labelledby="reader-password-title">
+        <h3 id="reader-password-title" className="font-semibold">
+          Contraseña y recuperación
+        </h3>
+        <p>
+          {hasPassword
+            ? 'Método de acceso con contraseña disponible.'
+            : 'No hay método de acceso con contraseña.'}
+        </p>
         <Button
           variant="outline"
           disabled={busy || deletionSuspended || !hasPassword || recoveryLocked}
@@ -483,25 +467,185 @@ function AccessActions({ record, refresh }: { record: AdminReaderDetail; refresh
         >
           Enviar recuperación
         </Button>
-      </div>
-      {!hasPassword ? (
-        <p className="text-muted-foreground">
-          La recuperación requiere un método de acceso con contraseña.
-        </p>
-      ) : null}
+        {recoveryWorkflow !== undefined ? (
+          <p role="status">{messageWorkflowState(record, 'password-recovery', now)}</p>
+        ) : null}
+        {recoveryStatus !== null && recoveryStatus.length > 0 ? (
+          <p role="status">{recoveryStatus}</p>
+        ) : null}
+        {deletionSuspended ? (
+          <p role="status">
+            La recuperación está bloqueada mientras la solicitud de eliminación esté activa.
+          </p>
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+function LifecycleAccessActions({
+  record,
+  refresh,
+  status,
+  onStatus,
+}: {
+  record: AdminReaderDetail;
+  refresh: () => void;
+  status: string | null;
+  onStatus: (status: string | null) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [confirmation, setConfirmation] = useState<'active' | 'disabled' | null>(null);
+  const confirmationDialogRef = useRef<HTMLDialogElement>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const accessTriggerRef = useRef<HTMLButtonElement>(null);
+  const accessHeadingRef = useRef<HTMLHeadingElement>(null);
+  const deletionSuspended = record.deletionState !== null;
+  useEffect(() => {
+    if (confirmation !== null && confirmationDialogRef.current?.open !== true) {
+      confirmationDialogRef.current?.showModal();
+      cancelButtonRef.current?.focus();
+    }
+  }, [confirmation]);
+  const updateAccess = async (state: 'active' | 'disabled') => {
+    setBusy(true);
+    onStatus(null);
+    try {
+      await adminSetReaderAccess(record.id, state, record.revision);
+      onStatus(state === 'disabled' ? 'Acceso deshabilitado.' : 'Acceso rehabilitado.');
+      refresh();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 412 && error.code === 'stale-revision') {
+        onStatus('El usuario cambió. Actualiza los datos antes de reintentar.');
+      } else if (
+        error instanceof ApiError &&
+        error.status === 409 &&
+        error.code === 'active-deletion-request'
+      ) {
+        onStatus('El acceso no puede cambiar durante una solicitud de eliminación activa.');
+      } else {
+        onStatus('No pudimos cambiar el acceso. Inténtalo de nuevo.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section
+      className="space-y-3 rounded-md border p-4"
+      aria-labelledby="reader-lifecycle-access-title"
+    >
+      <h3
+        id="reader-lifecycle-access-title"
+        ref={accessHeadingRef}
+        tabIndex={-1}
+        className="font-semibold"
+      >
+        Estado de acceso
+      </h3>
+      <p>Estado de acceso: {record.access.state === 'active' ? 'Activo' : 'Deshabilitado'}</p>
+      <p>
+        Acceso efectivo:{' '}
+        {record.access.effectiveState === 'active'
+          ? 'Permitido'
+          : record.access.effectiveState === 'suspended'
+            ? 'Suspendido'
+            : 'Bloqueado'}
+      </p>
+      <p className="text-sm text-muted-foreground">
+        {deletionSuspended
+          ? 'La solicitud de eliminación mantiene el acceso suspendido y gobierna su restauración.'
+          : 'Deshabilitar revoca las sesiones activas. Rehabilitar el acceso no restaura esas sesiones.'}
+      </p>
+      <Button
+        ref={accessTriggerRef}
+        variant="outline"
+        disabled={busy || deletionSuspended}
+        onClick={() => {
+          setConfirmation(record.access.state === 'active' ? 'disabled' : 'active');
+        }}
+      >
+        {record.access.state === 'active' ? 'Deshabilitar acceso' : 'Rehabilitar acceso'}
+      </Button>
       {deletionSuspended ? (
         <p role="status">
-          Las acciones de acceso y correo están bloqueadas durante la suspensión por eliminación.
+          Los cambios de acceso están bloqueados mientras la solicitud esté activa.
         </p>
       ) : null}
-      {verificationWorkflow !== undefined ? (
-        <p role="status">{messageWorkflowState(record, 'email-verification', now)}</p>
-      ) : null}
-      {recoveryWorkflow !== undefined ? (
-        <p role="status">{messageWorkflowState(record, 'password-recovery', now)}</p>
-      ) : null}
       {status !== null ? <p role="status">{status}</p> : null}
-    </div>
+      <dialog
+        ref={confirmationDialogRef}
+        aria-labelledby="reader-access-confirm-title"
+        aria-describedby="reader-access-confirm-description"
+        onCancel={() => {
+          setConfirmation(null);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Tab') return;
+          const focusable = confirmationDialogRef.current?.querySelectorAll<HTMLElement>(
+            'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+          );
+          if (focusable === undefined || focusable.length === 0) return;
+          const first = focusable.item(0);
+          const last = focusable.item(focusable.length - 1);
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        }}
+        onClose={() => {
+          setConfirmation(null);
+          if (accessTriggerRef.current?.isConnected) {
+            accessTriggerRef.current.focus();
+          } else {
+            accessHeadingRef.current?.focus();
+          }
+        }}
+        className="m-auto max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-md overscroll-contain rounded-md border bg-background p-4 text-foreground shadow-lg backdrop:bg-black/50"
+      >
+        {confirmation !== null ? (
+          <div className="space-y-3">
+            <h4 id="reader-access-confirm-title" className="font-semibold">
+              Confirmar cambio de acceso
+            </h4>
+            <p id="reader-access-confirm-description">
+              {confirmation === 'disabled'
+                ? 'Deshabilitar impedirá el acceso al sitio y revocará las sesiones activas. No crea una solicitud de eliminación.'
+                : 'Rehabilitar devolverá el acceso al sitio, pero no restaurará las sesiones ya revocadas.'}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  const nextState = confirmation;
+                  confirmationDialogRef.current?.close();
+                  setConfirmation(null);
+                  void updateAccess(nextState);
+                }}
+              >
+                {confirmation === 'disabled'
+                  ? 'Confirmar deshabilitación'
+                  : 'Confirmar rehabilitación'}
+              </Button>
+              <Button
+                ref={cancelButtonRef}
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  confirmationDialogRef.current?.close();
+                  setConfirmation(null);
+                }}
+              >
+                Cancelar
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </dialog>
+    </section>
   );
 }
 
@@ -514,6 +658,10 @@ export function UsersShow() {
   const [activeTab, setActiveTab] = useState('summary');
   const [emailChangeTerminalState, setEmailChangeTerminalState] = useState<string | null>(null);
   const [socialIdentityStatus, setSocialIdentityStatus] = useState<string | null>(null);
+  const [readerAccessStatus, setReaderAccessStatus] = useState<{
+    readerId: string;
+    message: string;
+  } | null>(null);
   const [readerSessionStatus, setReaderSessionStatus] = useState<{
     readerId: string;
     message: string;
@@ -645,36 +793,32 @@ export function UsersShow() {
             />
           </TabsContent>
           <TabsContent value="access" className="space-y-4 pt-4">
-            <AccessActions record={query.data} refresh={() => void query.refetch()} />
-            <RecordField<AdminReaderDetail>
-              label="Estado de acceso"
-              render={(record) => (record.access.state === 'active' ? 'Activo' : 'Deshabilitado')}
-            />
-            <RecordField<AdminReaderDetail>
-              label="Acceso efectivo"
-              render={(record) =>
-                record.access.effectiveState === 'active'
-                  ? 'Permitido'
-                  : record.access.effectiveState === 'suspended'
-                    ? 'Suspendido'
-                    : 'Bloqueado'
-              }
-            />
-            <RecordField<AdminReaderDetail>
-              label="Revisión"
-              render={(record) => String(record.revision)}
-            />
-            <RecordField<AdminReaderDetail>
-              label="Métodos de acceso"
-              render={(record) =>
-                record.methods.length === 0
-                  ? 'Ninguno'
-                  : record.methods
-                      .map((method: AdminReaderDetail['methods'][number]) =>
-                        method.type === 'password' ? 'Contraseña' : (method.provider ?? 'Social'),
-                      )
-                      .join(', ')
-              }
+            <AccessActions record={query.data} refresh={() => void query.refetch()}>
+              {emailChangeTerminalState !== null ? (
+                <p role="status">
+                  Estado terminal de la solicitud anterior: {emailChangeTerminalState}.
+                </p>
+              ) : null}
+              <EmailChangeActions
+                key={query.data.id}
+                record={query.data}
+                refresh={() => query.refetch()}
+                onTerminalState={setEmailChangeTerminalState}
+              />
+            </AccessActions>
+            {socialIdentityStatus !== null ? (
+              <p role="status" className="rounded-md border p-3">
+                {socialIdentityStatus}
+              </p>
+            ) : null}
+            <SocialIdentityActions
+              record={query.data}
+              refresh={() => query.refetch()}
+              onNoop={() => {
+                setSocialIdentityStatus(
+                  'Esta asociación ya no estaba vinculada; no se aplicó ningún cambio.',
+                );
+              }}
             />
           </TabsContent>
           <TabsContent value="sessions" className="pt-4">
@@ -698,28 +842,15 @@ export function UsersShow() {
             />
           </TabsContent>
           <TabsContent value="lifecycle" className="space-y-3 pt-4">
-            {query.data.activeWorkflows.length === 0 ? (
-              <p>No hay procesos de ciclo de vida activos.</p>
-            ) : (
-              <ul>
-                {query.data.activeWorkflows.map((workflow) => (
-                  <li key={workflow.id}>{workflow.type}</li>
-                ))}
-              </ul>
-            )}
-            {emailChangeTerminalState !== null ? (
-              <p role="status">
-                Estado terminal de la solicitud anterior: {emailChangeTerminalState}.
-              </p>
-            ) : null}
-            <p>Estado de eliminación: {query.data.deletionState ?? 'Sin solicitud activa'}</p>
-            {socialIdentityStatus !== null ? <p role="status">{socialIdentityStatus}</p> : null}
-            <SocialIdentityActions
+            <LifecycleAccessActions
               record={query.data}
-              refresh={() => query.refetch()}
-              onNoop={() => {
-                setSocialIdentityStatus(
-                  'Esta asociación ya no estaba vinculada; no se aplicó ningún cambio.',
+              refresh={() => void query.refetch()}
+              status={
+                readerAccessStatus?.readerId === query.data.id ? readerAccessStatus.message : null
+              }
+              onStatus={(message) => {
+                setReaderAccessStatus(
+                  message === null ? null : { readerId: query.data.id, message },
                 );
               }}
             />
@@ -727,12 +858,6 @@ export function UsersShow() {
               key={`deletion-${query.data.id}`}
               record={query.data}
               refresh={() => query.refetch()}
-            />
-            <EmailChangeActions
-              key={query.data.id}
-              record={query.data}
-              refresh={() => query.refetch()}
-              onTerminalState={setEmailChangeTerminalState}
             />
           </TabsContent>
           <TabsContent value="activity" className="pt-4">

@@ -227,7 +227,7 @@ export function SocialIdentityActions({
   return (
     <section className="space-y-3 rounded-md border p-4" aria-labelledby="social-identities-title">
       <h3 id="social-identities-title" className="font-semibold">
-        Identidades sociales
+        Proveedores vinculados
       </h3>
       {record.socialIdentities.length === 0 ? (
         <p>No hay asociaciones sociales vinculadas.</p>
