@@ -21,6 +21,8 @@
     "admin:contracts:check": "npm run admin:contracts:generate && git diff --exit-code -- admin/src/generated",
     "admin:shadcn-css:check": "node scripts/check-shadcn-css.mjs",
     "build:admin": "npm run build --workspace admin",
+    "test:admin:dev": "tsx scripts/admin-vite-dev-smoke.ts",
+    "pretest:admin:browser": "npm run test:admin:dev",
     "test:admin:browser": "tsx scripts/admin-browser-test.ts",
     "lint": "eslint . --max-warnings=0",
     "lint:fix": "eslint . --fix",
