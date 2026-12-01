@@ -917,6 +917,29 @@ describe('Administrator invitation HTTP lifecycle', () => {
       await (await post('/v1/admin/auth/invitations/inspect', { token })).json(),
     ).toMatchObject({ state: 'pending' });
 
+    await workerEnv.DB.prepare(
+      'INSERT INTO password_policy_override (id, policy_json) VALUES (1, ?)',
+    )
+      .bind(
+        JSON.stringify({
+          minLength: 22,
+          maxLength: 96,
+          minUppercase: 2,
+          minLowercase: 2,
+          minDigits: 2,
+          minSymbols: 1,
+        }),
+      )
+      .run();
+    const effectivePolicyFailure = await post('/v1/admin/auth/invitations/accept', {
+      token,
+      name: 'Invited Admin',
+      password: 'Correct-horse-42',
+      passwordConfirmation: 'Correct-horse-42',
+    });
+    expect(effectivePolicyFailure.status).toBe(400);
+    await workerEnv.DB.prepare('DELETE FROM password_policy_override').run();
+
     const accepted = await post('/v1/admin/auth/invitations/accept', {
       token,
       name: 'Invited Admin',
@@ -1005,6 +1028,7 @@ beforeEach(async () => {
   const db = workerEnv.DB;
   await db.batch([
     db.prepare('DELETE FROM administrator_invitation'),
+    db.prepare('DELETE FROM password_policy_override'),
     db.prepare('DELETE FROM identity_event'),
     db.prepare('DELETE FROM admin_idempotency_record'),
     db.prepare('DELETE FROM administrator_message_workflow'),

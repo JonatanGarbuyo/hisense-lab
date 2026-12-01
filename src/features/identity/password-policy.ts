@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi';
+import type { D1Database } from '@cloudflare/workers-types';
 import {
   PASSWORD_POLICY_RULE_NAMES,
   evaluatePasswordRules,
@@ -9,6 +10,11 @@ import {
 export { PASSWORD_POLICY_RULE_NAMES };
 export { evaluatePasswordRules };
 export type { PasswordPolicyRule };
+
+export interface EffectivePasswordPolicy {
+  readonly policy: PasswordPolicy;
+  readonly source: 'deployment' | 'database';
+}
 
 export const PasswordPolicyRuleSchema = z.enum(PASSWORD_POLICY_RULE_NAMES);
 
@@ -51,4 +57,18 @@ export function evaluatePasswordPolicy(
   policy: PasswordPolicy,
 ): PasswordPolicyResult {
   return { ...evaluatePasswordRules(password, policy), policy };
+}
+
+// Read on every operation: a committed override applies to the very next
+// password-creation request, while existing deployments inherit config.
+export async function readEffectivePasswordPolicy(
+  db: D1Database,
+  deploymentPolicy: PasswordPolicy,
+): Promise<EffectivePasswordPolicy> {
+  const row = await db
+    .prepare('SELECT policy_json FROM password_policy_override WHERE id = 1')
+    .first<{ policy_json: string }>();
+  if (row === null) return { policy: deploymentPolicy, source: 'deployment' };
+  const policy: unknown = JSON.parse(row.policy_json);
+  return { policy: PasswordPolicySchema.parse(policy), source: 'database' };
 }

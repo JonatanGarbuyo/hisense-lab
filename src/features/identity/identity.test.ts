@@ -154,9 +154,106 @@ beforeEach(async () => {
     db.prepare('DELETE FROM "verification"'),
     db.prepare('DELETE FROM "email_verification_token"'),
     db.prepare('DELETE FROM identity_reservation'),
+    db.prepare('DELETE FROM password_policy_override'),
     db.prepare('DELETE FROM "user"'),
   ]);
   mailer.clear();
+});
+
+describe('effective password policy HTTP contract', () => {
+  it('publishes and enforces a complete stored policy on the next registration', async () => {
+    const override = {
+      minLength: 22,
+      maxLength: 96,
+      minUppercase: 2,
+      minLowercase: 3,
+      minDigits: 2,
+      minSymbols: 1,
+    };
+    await workerEnv.DB.prepare(
+      'INSERT INTO password_policy_override (id, policy_json) VALUES (1, ?)',
+    )
+      .bind(JSON.stringify(override))
+      .run();
+
+    const config = await get('/v1/auth/config');
+    expect(config.status).toBe(200);
+    expect(await config.json()).toMatchObject({ passwordPolicy: override });
+
+    const registration = await post('/v1/auth/register', {
+      name: 'Override Test',
+      email: 'policy-override@example.com',
+      password: 'Correct-horse-41',
+    });
+    expect(registration.status).toBe(400);
+    expect(await registration.json()).toMatchObject({ code: 'password-policy-violation' });
+  });
+
+  it('lets an effective override loosen the deployment minimum at the engine boundary', async () => {
+    const override = {
+      minLength: 4,
+      maxLength: 128,
+      minUppercase: 1,
+      minLowercase: 1,
+      minDigits: 1,
+      minSymbols: 1,
+    };
+    await workerEnv.DB.prepare(
+      'INSERT INTO password_policy_override (id, policy_json) VALUES (1, ?)',
+    )
+      .bind(JSON.stringify(override))
+      .run();
+    const registration = await post('/v1/auth/register', {
+      name: 'Relaxed Policy',
+      email: 'relaxed-policy@example.com',
+      password: 'Ab1!',
+    });
+    expect(registration.status).toBe(201);
+  });
+
+  it('keeps login and the resulting session independent of policy reads on failure', async () => {
+    const registration = await post('/v1/auth/register', {
+      name: 'Policy Independent',
+      email: 'policy-independent@example.com',
+      password: 'Correct-horse-41',
+    });
+    expect(registration.status).toBe(201);
+    expect(
+      (await post('/v1/auth/verify-email', { token: await tokenFromLastMessage() })).status,
+    ).toBe(200);
+    await workerEnv.DB.prepare(
+      'INSERT INTO password_policy_override (id, policy_json) VALUES (1, ?)',
+    )
+      .bind('{not-json')
+      .run();
+    const login = await post('/v1/auth/login', {
+      email: 'policy-independent@example.com',
+      password: 'Correct-horse-41',
+    });
+    expect(login.status).toBe(200);
+    const cookie = sessionCookieFrom(login);
+    expect(cookie).not.toBeNull();
+    expect((await get('/v1/me', { cookie })).status).toBe(200);
+  });
+
+  it('returns temporary unavailability instead of a policy fallback on read errors', async () => {
+    await workerEnv.DB.prepare(
+      'INSERT INTO password_policy_override (id, policy_json) VALUES (1, ?)',
+    )
+      .bind('{not-json')
+      .run();
+    expect((await get('/v1/auth/config')).status).toBe(503);
+    const registration = await post('/v1/auth/register', {
+      email: 'unavailable-policy@example.com',
+      password: 'Correct-horse-41',
+    });
+    expect(registration.status).toBe(503);
+  });
+
+  it('requires an Administrator session for the private read contract', async () => {
+    const response = await get('/v1/admin/settings/password-policy');
+    expect(response.status).toBe(401);
+  });
 });
 
 describe('POST /v1/auth/register', () => {

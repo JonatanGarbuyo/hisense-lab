@@ -1,6 +1,15 @@
 import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 
+export const passwordPolicyOverride = sqliteTable(
+  'password_policy_override',
+  {
+    id: integer('id').primaryKey(),
+    policyJson: text('policy_json').notNull(),
+  },
+  (table) => [check('password_policy_override_singleton_id', sql`${table.id} = 1`)],
+);
+
 // Identity persistence owned by the identity feature slice (ADR-0002,
 // ADR-0004). These tables back Better Auth through its Drizzle adapter; they
 // are the only place D1 row shapes exist. Public contracts, domain behaviour

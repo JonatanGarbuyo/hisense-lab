@@ -413,6 +413,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/settings/password-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the effective password policy
+         * @description Returns the six effective password-creation rules and whether they come from deployment configuration or a saved database policy.
+         */
+        get: operations["getAdminEffectivePasswordPolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/me": {
         parameters: {
             query?: never;
@@ -1403,6 +1423,11 @@ export interface components {
             minDigits: number;
             /** @example 0 */
             minSymbols: number;
+        };
+        AdminEffectivePasswordPolicy: {
+            policy: components["schemas"]["PasswordPolicy"];
+            /** @enum {string} */
+            source: "deployment" | "database";
         };
         AdminMe: {
             /** @example abc123 */
@@ -2975,6 +3000,35 @@ export interface operations {
                 };
             };
             /** @description Configuration failure as RFC 9457 Problem Details. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    getAdminEffectivePasswordPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The effective password policy and its source. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEffectivePasswordPolicy"];
+                };
+            };
+            /** @description Authorization or configuration failure as RFC 9457 Problem Details. */
             default: {
                 headers: {
                     [name: string]: unknown;

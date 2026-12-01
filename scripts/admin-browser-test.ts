@@ -998,6 +998,50 @@ export async function runAdminBrowserTest(): Promise<void> {
     await visible(page, 'Sesión de administración');
     await page.getByText(admin, { exact: true }).first().waitFor();
     await page.getByText('Correo verificado', { exact: true }).waitFor();
+    phase = 'password policy read failure and retry';
+    await page.context().route('**/v1/admin/settings/password-policy', (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: 'application/problem+json',
+        body: JSON.stringify(fixtureProblem(503, 'service-unavailable')),
+      }),
+    );
+    const settingsLink = page.getByRole('link', { name: 'Política de contraseñas', exact: true });
+    await settingsLink.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForURL('**/admin/settings/password-policy');
+    await page.getByText('No pudimos consultar la política', { exact: true }).waitFor();
+    assert(
+      (await page.getByText('Longitud mínima').count()) === 0,
+      'failed read has no fallback policy',
+    );
+    await page.context().unroute('**/v1/admin/settings/password-policy');
+    await page.getByRole('button', { name: 'Reintentar', exact: true }).click();
+    await page.getByText('Reglas vigentes', { exact: true }).waitFor();
+    for (const label of [
+      'Longitud mínima',
+      'Longitud máxima',
+      'Mayúsculas mínimas',
+      'Minúsculas mínimas',
+      'Dígitos mínimos',
+      'Símbolos mínimos',
+    ])
+      await page.getByText(label, { exact: true }).waitFor();
+    await page.getByText('Origen: Configuración del despliegue', { exact: true }).waitFor();
+    await page
+      .getByText('Estas reglas se aplican sólo al crear o reemplazar contraseñas.', {
+        exact: false,
+      })
+      .waitFor();
+    await page.setViewportSize({ width: 360, height: 740 });
+    const mobileWidth = await page.evaluate<number>('window.innerWidth');
+    const documentWidth = await page.evaluate<number>('document.documentElement.scrollWidth');
+    assert(
+      documentWidth <= mobileWidth,
+      `password policy fits mobile viewport: ${String(documentWidth)}px > ${String(mobileWidth)}px`,
+    );
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${base}/admin/`);
     await page.reload();
     await visible(page, 'Sesión de administración');
     await page.goto(`${base}/admin/unknown-route`);

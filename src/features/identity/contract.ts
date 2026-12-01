@@ -39,6 +39,13 @@ export const AuthConfigSchema = z
   })
   .openapi('AuthConfig');
 
+export const AdminEffectivePasswordPolicySchema = z
+  .object({
+    policy: PasswordPolicySchema,
+    source: z.enum(['deployment', 'database']),
+  })
+  .openapi('AdminEffectivePasswordPolicy');
+
 export const RegisterRequestSchema = z
   .object({
     name: z
@@ -1201,6 +1208,7 @@ export const ConsumerJwksResponseSchema = z
 
 export type ReaderStateResponse = z.infer<typeof ReaderStateResponseSchema>;
 export type AuthConfig = z.infer<typeof AuthConfigSchema>;
+export type AdminEffectivePasswordPolicy = z.infer<typeof AdminEffectivePasswordPolicySchema>;
 export type ConsumerJsonWebKey = z.infer<typeof ConsumerJsonWebKeySchema>;
 export type ConsumerJwksResponse = z.infer<typeof ConsumerJwksResponseSchema>;
 

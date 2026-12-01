@@ -188,6 +188,7 @@ export type AdminReaderMessageRequest = components['schemas']['AdminReaderMessag
 export type AdminUserList = components['schemas']['AdminUserList'];
 export type AccountDetails = components['schemas']['AccountDetails'];
 export type AuthConfig = components['schemas']['AuthConfig'];
+export type AdminEffectivePasswordPolicy = components['schemas']['AdminEffectivePasswordPolicy'];
 export type PasswordPolicy = components['schemas']['PasswordPolicy'];
 export type UpdateAccountDetails = components['schemas']['UpdateAccountDetails'];
 export type LoginRequest = components['schemas']['LoginRequest'];
@@ -285,6 +286,7 @@ export declare const AdminReaderMessageSchema: ZodType<AdminReaderMessage>;
 export declare const AdminReaderMessageRequestSchema: ZodType<AdminReaderMessageRequest>;
 export declare const AccountDetailsSchema: ZodType<AccountDetails>;
 export declare const AuthConfigSchema: ZodType<AuthConfig>;
+export declare const AdminEffectivePasswordPolicySchema: ZodType<AdminEffectivePasswordPolicy>;
 export declare const AdminUserDetailParamsSchema: ZodType<AdminUserDetailParams>;
 export declare const AdminUserSchema: ZodType<AdminUser>;
 export declare const AdminUserListSchema: ZodType<AdminUserList>;

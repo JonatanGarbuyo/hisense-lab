@@ -363,12 +363,16 @@ function sharedOptions(
       enabled: policy.emailPasswordEnabled,
       disableSignUp: !policy.registrationEnabled,
       requireEmailVerification: policy.requireEmailVerification,
-      minPasswordLength: policy.passwordPolicy.minLength,
+      // Application-owned credential operations validate the live effective
+      // policy before reaching Better Auth. Keep the engine's fixed bounds
+      // permissive so a D1 override can both tighten and loosen deployment
+      // policy without stale engine configuration narrowing the accepted set.
+      minPasswordLength: 1,
       // Better Auth measures string length in UTF-16 code units while
       // Identity's policy counts Unicode code points. Keep the engine ceiling
       // permissive for any valid code-point length; Credential operations
       // enforce the precise configured maximum before invoking the engine.
-      maxPasswordLength: Math.min(128, policy.passwordPolicy.maxLength * 2),
+      maxPasswordLength: 128,
       // Password recovery goes through the application-owned AuthMailer like
       // verification does; provider SDK/types stay inside adapters (ADR-0010).
       // Successful resets revoke existing sessions so previously issued

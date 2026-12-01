@@ -3,7 +3,7 @@ import { hashPassword } from 'better-auth/crypto';
 import { authorizeAdministrator } from './admin-authorization.js';
 import type { IdentityRuntime } from './identity-runtime.js';
 import { digestVerificationToken } from './verification-token.js';
-import { evaluatePasswordPolicy } from './password-policy.js';
+import { evaluatePasswordPolicy, readEffectivePasswordPolicy } from './password-policy.js';
 import { PublicAdministratorInvitationInspectSchema } from './contract.js';
 import type {
   AdminAdministratorInvitation,
@@ -239,7 +239,8 @@ export type InvitationOutcome<T> =
         | 'email-password-disabled'
         | 'email-conflict'
         | 'idempotency-key-reused'
-        | 'internal-error';
+        | 'internal-error'
+        | 'service-unavailable';
       retryAfter?: number;
     };
 
@@ -1288,7 +1289,14 @@ export async function acceptAdministratorInvitation(input: {
 }): Promise<InvitationOutcome<{ accepted: true }>> {
   try {
     if (!input.runtime.authPolicy.emailPasswordEnabled) return { kind: 'email-password-disabled' };
-    const policy = input.runtime.authPolicy.passwordPolicy;
+    let policy;
+    try {
+      policy = (
+        await readEffectivePasswordPolicy(input.db, input.runtime.authPolicy.passwordPolicy)
+      ).policy;
+    } catch {
+      return { kind: 'service-unavailable' };
+    }
     if (input.body.password !== input.body.passwordConfirmation)
       return { kind: 'password-confirmation-mismatch' };
     if (!evaluatePasswordPolicy(input.body.password, policy).valid)

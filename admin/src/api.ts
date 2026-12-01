@@ -1,5 +1,6 @@
 import {
   AuthConfigSchema,
+  AdminEffectivePasswordPolicySchema,
   AdminAdministratorInvitationCreateSchema,
   AdminAdministratorInvitationListSchema,
   AdminAdministratorInvitationMessageSchema,
@@ -82,6 +83,7 @@ import {
   type AdminUserList,
   type AdminUserListQuery,
   type AuthConfig,
+  type AdminEffectivePasswordPolicy,
   type PublicAdministratorInvitationAcceptRequest,
   type PublicAdministratorInvitationInspect,
   type AccountDetails,
@@ -377,6 +379,16 @@ export async function acceptPublicAdministratorInvitation(
 
 export async function publicAuthConfig(): Promise<AuthConfig> {
   const parsed = AuthConfigSchema.safeParse(await request('/v1/auth/config'));
+  if (!parsed.success) throw new ApiError(502);
+  return parsed.data;
+}
+
+export async function adminEffectivePasswordPolicy(
+  signal?: AbortSignal,
+): Promise<AdminEffectivePasswordPolicy> {
+  const parsed = AdminEffectivePasswordPolicySchema.safeParse(
+    await request('/v1/admin/settings/password-policy', undefined, signal),
+  );
   if (!parsed.success) throw new ApiError(502);
   return parsed.data;
 }

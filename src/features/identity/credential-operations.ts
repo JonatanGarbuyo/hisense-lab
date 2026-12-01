@@ -18,7 +18,7 @@ import type {
   VerifyEmailResult,
 } from './contract.js';
 import { callIdentityEngine, readIdentityEngineFailure, responseCookies } from './engine-result.js';
-import { evaluatePasswordPolicy } from './password-policy.js';
+import { evaluatePasswordPolicy, readEffectivePasswordPolicy } from './password-policy.js';
 import type { PasswordPolicy, PasswordPolicyViolation } from './password-policy.js';
 import { isCurrentPasswordResetToken } from './password-reset-token.js';
 import type { IdentityRuntime } from './identity-runtime.js';
@@ -38,7 +38,8 @@ export type CredentialFailure =
   | { readonly kind: 'administrator-disabled' }
   | { readonly kind: 'verification-invalid' }
   | { readonly kind: 'reset-invalid' }
-  | { readonly kind: 'internal-error' };
+  | { readonly kind: 'internal-error' }
+  | { readonly kind: 'service-unavailable' };
 
 type PasswordPolicyFailure = Extract<
   CredentialFailure,
@@ -51,7 +52,10 @@ export type BootstrapCredentialValidation =
       readonly kind: 'failure';
       readonly failure: Extract<
         CredentialFailure,
-        { readonly kind: 'email-password-disabled' | 'password-policy-violation' }
+        {
+          readonly kind:
+            'email-password-disabled' | 'password-policy-violation' | 'service-unavailable';
+        }
       >;
     };
 
@@ -64,7 +68,7 @@ export type CredentialOperationOutcome<T> =
     };
 
 export interface CredentialOperations {
-  validateBootstrapPassword(password: string): BootstrapCredentialValidation;
+  validateBootstrapPassword(password: string): Promise<BootstrapCredentialValidation>;
   register(
     input: RegisterRequest,
     headers: Headers,
@@ -168,6 +172,8 @@ export function createCredentialOperations(input: CredentialOperationsInput): Cr
   const { runtime, db } = input;
   const realm = input.realm ?? 'reader';
   const auth = () => (realm === 'reader' ? runtime.authentication() : runtime.administration());
+  const effectivePasswordPolicy = async () =>
+    readEffectivePasswordPolicy(db, runtime.authPolicy.passwordPolicy);
 
   async function readerEmailIsReserved(email: string): Promise<boolean> {
     if (realm !== 'reader') return false;
@@ -190,7 +196,13 @@ export function createCredentialOperations(input: CredentialOperationsInput): Cr
     const policy = runtime.authPolicy;
     if (!policy.emailPasswordEnabled) return failure({ kind: 'email-password-disabled' });
     if (!policy.registrationEnabled) return failure({ kind: 'registration-disabled' });
-    const invalidPassword = passwordPolicyFailure(request.password, policy.passwordPolicy);
+    let effective;
+    try {
+      effective = await effectivePasswordPolicy();
+    } catch {
+      return failure({ kind: 'service-unavailable' });
+    }
+    const invalidPassword = passwordPolicyFailure(request.password, effective.policy);
     if (invalidPassword !== null) return failure(invalidPassword);
     if (await readerEmailIsReserved(request.email)) return failure({ kind: 'bad-request' });
 
@@ -212,14 +224,20 @@ export function createCredentialOperations(input: CredentialOperationsInput): Cr
   }
 
   return {
-    validateBootstrapPassword(password) {
+    async validateBootstrapPassword(password) {
       if (!runtime.authPolicy.emailPasswordEnabled) {
         return {
           kind: 'failure',
           failure: { kind: 'email-password-disabled' },
         };
       }
-      const invalidPassword = passwordPolicyFailure(password, runtime.authPolicy.passwordPolicy);
+      let effective;
+      try {
+        effective = await effectivePasswordPolicy();
+      } catch {
+        return { kind: 'failure', failure: { kind: 'service-unavailable' } };
+      }
+      const invalidPassword = passwordPolicyFailure(password, effective.policy);
       return invalidPassword === null
         ? { kind: 'valid' }
         : { kind: 'failure', failure: invalidPassword };
@@ -378,7 +396,13 @@ export function createCredentialOperations(input: CredentialOperationsInput): Cr
       const engine = auth();
       const policy = runtime.authPolicy;
       if (!policy.emailPasswordEnabled) return failure({ kind: 'email-password-disabled' });
-      const invalidPassword = passwordPolicyFailure(request.newPassword, policy.passwordPolicy);
+      let effective;
+      try {
+        effective = await effectivePasswordPolicy();
+      } catch {
+        return failure({ kind: 'service-unavailable' });
+      }
+      const invalidPassword = passwordPolicyFailure(request.newPassword, effective.policy);
       if (invalidPassword !== null) return failure(invalidPassword);
 
       const outcome = await callIdentityEngine(() =>

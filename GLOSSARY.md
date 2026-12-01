@@ -77,7 +77,7 @@ are excluded from Event Ledger metadata and public projections.
 
 ### Auth Policy
 
-Deployment-level configuration that controls supported authentication behaviour without exposing Better Auth configuration directly to feature code. It includes registration and email/password enablement, required email verification, password creation requirements, recognized social-provider catalog entries, and auth/session lifetimes. Catalog entries support provider recognition and display only; they do not establish an application-owned social login capability. Password creation requirements apply to registration, reset and administrator bootstrap, not login. The initial deployment requires verified email before login succeeds.
+Deployment-level configuration that controls supported authentication behaviour without exposing Better Auth configuration directly to feature code. It includes registration and email/password enablement, required email verification, password creation requirements, recognized social-provider catalog entries, and auth/session lifetimes. Catalog entries support provider recognition and display only; they do not establish an application-owned social login capability. A complete application-owned password-policy override may be stored in D1 for the deployment and takes precedence over deployment-configured password requirements; without it, those requirements are inherited. Password creation requirements apply to registration, reset and administrator credential creation, not login. The initial deployment requires verified email before login succeeds.
 
 ### Social Identity
 

@@ -99,6 +99,7 @@ import { createIdentityRuntime } from './identity-runtime.js';
 import type { IdentityRuntime } from './identity-runtime.js';
 import { resolveAuthSecret } from './secret.js';
 import { createPasswordPolicyProblemDetails } from './problem.js';
+import { readEffectivePasswordPolicy } from './password-policy.js';
 import {
   adminBootstrapRoute,
   adminAdministratorsRoute,
@@ -122,6 +123,7 @@ import {
   getAccountPhotoRoute,
   deleteAccountPhotoRoute,
   adminMeRoute,
+  adminEffectivePasswordPolicyRoute,
   adminRequestPasswordResetRoute,
   adminRequestVerificationRoute,
   adminResetPasswordRoute,
@@ -471,6 +473,15 @@ function credentialProblem(c: IdentityContext, failure: CredentialFailure, cache
       return problem(c, 400, 'bad-request', 'Bad Request');
     case 'internal-error':
       return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, cacheControl);
+    case 'service-unavailable':
+      return problem(
+        c,
+        503,
+        'service-unavailable',
+        'Service Unavailable',
+        undefined,
+        cacheControl ?? 'no-store',
+      );
   }
 }
 
@@ -489,7 +500,7 @@ async function runAdministratorBootstrap(input: {
     db: input.c.env.DB,
     realm: 'administrator',
   });
-  const validation = credentials.validateBootstrapPassword(input.request.password);
+  const validation = await credentials.validateBootstrapPassword(input.request.password);
   if (validation.kind === 'failure') {
     return { status: 'credential-failure', failure: validation.failure };
   }
@@ -595,6 +606,15 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
         403,
         'email-password-disabled',
         'Email/password authentication is disabled',
+      ) as never;
+    if (outcome.kind === 'service-unavailable')
+      return problem(
+        c,
+        503,
+        'service-unavailable',
+        'Service Unavailable',
+        undefined,
+        'no-store',
       ) as never;
     if (outcome.kind === 'email-conflict')
       return problem(c, 409, 'email-conflict', 'Administrator email already exists') as never;
@@ -1254,9 +1274,15 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     });
   });
 
-  router.openapi(authConfigRoute, (c) => {
+  router.openapi(authConfigRoute, async (c) => {
     const runtime = requestIdentityRuntime(c, override);
     const policy = runtime.authPolicy;
+    let effectivePasswordPolicy: Awaited<ReturnType<typeof readEffectivePasswordPolicy>>;
+    try {
+      effectivePasswordPolicy = await readEffectivePasswordPolicy(c.env.DB, policy.passwordPolicy);
+    } catch {
+      return problem(c, 503, 'service-unavailable', 'Service Unavailable', undefined, 'no-store');
+    }
     return c.json(
       {
         capabilities: {
@@ -1265,11 +1291,51 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
           emailVerification: policy.requireEmailVerification,
           passwordReset: policy.emailPasswordEnabled,
         },
-        passwordPolicy: policy.passwordPolicy,
+        passwordPolicy: effectivePasswordPolicy.policy,
       },
       200,
       { 'Cache-Control': 'no-store' },
     );
+  });
+
+  router.openapi(adminEffectivePasswordPolicyRoute, async (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    const runtime = requestIdentityRuntime(c, override);
+    const session = await runtime.resolveAdministratorSessionContext(
+      c.req.raw.headers,
+      c.get('requestId'),
+    );
+    if (session === null) return administratorSessionProblem(c);
+    const reader = createAdminUserReader({
+      auth: runtime.administration(),
+      db: c.env.DB,
+      userId: session.administrator.id,
+      headers: c.req.raw.headers,
+      emailPasswordEnabled: runtime.authPolicy.emailPasswordEnabled,
+      requireEmailVerification: runtime.authPolicy.requireEmailVerification,
+      socialProviders: runtime.authPolicy.socialProviders,
+    });
+    const access = await reader.current();
+    if (access.kind === 'forbidden')
+      return problem(c, 403, 'forbidden', 'Forbidden', 'Administrator access is required.');
+    if (access.kind === 'administrator-disabled')
+      return problem(c, 403, 'administrator-disabled', 'Administrator disabled');
+    try {
+      const effective = await readEffectivePasswordPolicy(
+        c.env.DB,
+        runtime.authPolicy.passwordPolicy,
+      );
+      return c.json(effective, 200, { 'Cache-Control': 'private, no-store' });
+    } catch {
+      return problem(
+        c,
+        503,
+        'service-unavailable',
+        'Service Unavailable',
+        undefined,
+        'private, no-store',
+      );
+    }
   });
 
   router.openapi(adminMeRoute, async (c) => {
