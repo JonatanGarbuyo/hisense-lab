@@ -48,7 +48,7 @@ export function PasswordPolicySettings() {
           </AlertDescription>
         </Alert>
       )}
-      {query.data && (
+      {query.data && !query.isError && (
         <Card>
           <CardHeader>
             <CardTitle>Reglas vigentes</CardTitle>

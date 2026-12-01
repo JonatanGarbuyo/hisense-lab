@@ -998,24 +998,51 @@ export async function runAdminBrowserTest(): Promise<void> {
     await visible(page, 'Sesión de administración');
     await page.getByText(admin, { exact: true }).first().waitFor();
     await page.getByText('Correo verificado', { exact: true }).waitFor();
-    phase = 'password policy read failure and retry';
-    await page.context().route('**/v1/admin/settings/password-policy', (route) =>
-      route.fulfill({
-        status: 503,
-        contentType: 'application/problem+json',
-        body: JSON.stringify(fixtureProblem(503, 'service-unavailable')),
-      }),
-    );
+    phase = 'password policy cached refetch failure and retry';
+    let passwordPolicyReads = 0;
+    let releasePolicyFailure!: () => void;
+    let markPolicyFailureStarted!: () => void;
+    const policyFailureGate = new Promise<void>((resolve) => {
+      releasePolicyFailure = resolve;
+    });
+    const policyFailureStarted = new Promise<void>((resolve) => {
+      markPolicyFailureStarted = resolve;
+    });
+    await page.context().route('**/v1/admin/settings/password-policy', async (route) => {
+      passwordPolicyReads += 1;
+      if (passwordPolicyReads === 2) {
+        markPolicyFailureStarted();
+        await policyFailureGate;
+        await route.fulfill({
+          status: 503,
+          contentType: 'application/problem+json',
+          body: JSON.stringify(fixtureProblem(503, 'service-unavailable')),
+        });
+        return;
+      }
+      await route.continue();
+    });
     const settingsLink = page.getByRole('link', { name: 'Política de contraseñas', exact: true });
     await settingsLink.focus();
     await page.keyboard.press('Enter');
     await page.waitForURL('**/admin/settings/password-policy');
+    await page.getByText('Reglas vigentes', { exact: true }).waitFor();
+    await page.getByText('Origen: Configuración del despliegue', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Inicio', exact: true }).click();
+    await visible(page, 'Sesión de administración');
+    await page.getByRole('link', { name: 'Política de contraseñas', exact: true }).click();
+    await policyFailureStarted;
+    const cachedRulesWereVisibleDuringRefetch =
+      (await page.getByText('Reglas vigentes', { exact: true }).count()) === 1 &&
+      (await page.getByText('Longitud mínima', { exact: true }).count()) === 1;
+    releasePolicyFailure();
+    assert(cachedRulesWereVisibleDuringRefetch, 'cached policy remains available during refetch');
     await page.getByText('No pudimos consultar la política', { exact: true }).waitFor();
     assert(
-      (await page.getByText('Longitud mínima').count()) === 0,
-      'failed read has no fallback policy',
+      (await page.getByText('Reglas vigentes', { exact: true }).count()) === 0 &&
+        (await page.getByText('Longitud mínima', { exact: true }).count()) === 0,
+      'failed refetch hides cached policy values',
     );
-    await page.context().unroute('**/v1/admin/settings/password-policy');
     await page.getByRole('button', { name: 'Reintentar', exact: true }).click();
     await page.getByText('Reglas vigentes', { exact: true }).waitFor();
     for (const label of [
