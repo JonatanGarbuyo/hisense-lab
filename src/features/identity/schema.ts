@@ -6,6 +6,8 @@ export const passwordPolicyOverride = sqliteTable(
   {
     id: integer('id').primaryKey(),
     policyJson: text('policy_json').notNull(),
+    revision: integer('revision').notNull().default(1),
+    mutationToken: text('mutation_token'),
   },
   (table) => [check('password_policy_override_singleton_id', sql`${table.id} = 1`)],
 );

@@ -1034,7 +1034,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     await policyFailureStarted;
     const cachedRulesWereVisibleDuringRefetch =
       (await page.getByText('Reglas vigentes', { exact: true }).count()) === 1 &&
-      (await page.getByText('Longitud mínima', { exact: true }).count()) === 1;
+      (await page.getByText('Longitud mínima', { exact: true }).count()) === 2;
     releasePolicyFailure();
     assert(cachedRulesWereVisibleDuringRefetch, 'cached policy remains available during refetch');
     await page.getByText('No pudimos consultar la política', { exact: true }).waitFor();
@@ -1053,7 +1053,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'Dígitos mínimos',
       'Símbolos mínimos',
     ])
-      await page.getByText(label, { exact: true }).waitFor();
+      await page.locator('dt').filter({ hasText: label }).waitFor();
     await page.getByText('Origen: Configuración del despliegue', { exact: true }).waitFor();
     await page
       .getByText('Estas reglas se aplican sólo al crear o reemplazar contraseñas.', {
@@ -1068,6 +1068,105 @@ export async function runAdminBrowserTest(): Promise<void> {
       `password policy fits mobile viewport: ${String(documentWidth)}px > ${String(mobileWidth)}px`,
     );
     await page.setViewportSize({ width: 1280, height: 800 });
+    phase = 'password policy edit and revision conflict';
+    let policySaveAttempts = 0;
+    const saveAttemptCount = () => policySaveAttempts;
+    page.on('request', (request) => {
+      if (
+        request.method() === 'PUT' &&
+        new URL(request.url()).pathname === '/v1/admin/settings/password-policy'
+      )
+        policySaveAttempts += 1;
+    });
+    const minimumLength = page.getByRole('spinbutton', { name: 'Longitud mínima', exact: true });
+    await minimumLength.fill('7');
+    await page.locator('#password-policy-minLength-error').waitFor();
+    assert(
+      await page.getByRole('button', { name: 'Guardar cambios', exact: true }).isDisabled(),
+      'invalid password policy cannot be submitted',
+    );
+    await minimumLength.fill('10');
+    await page.getByRole('button', { name: 'Guardar cambios', exact: true }).click();
+    await page.getByText('Cambios guardados.', { exact: true }).waitFor();
+    await page.getByText('Origen: Política guardada en D1', { exact: true }).waitFor();
+    await page.getByText('QA Administrator', { exact: true }).waitFor();
+    await page.getByText('Reglas anteriores', { exact: true }).waitFor();
+    await page.getByText('Reglas nuevas', { exact: true }).waitFor();
+
+    const administratorCookies = await context.cookies(`${base}/v1/admin/me`);
+    const administratorCookie = administratorCookies
+      .filter((cookie) => cookie.path === '/v1/admin')
+      .map((cookie) => `${cookie.name}=${cookie.value}`)
+      .join('; ');
+    assert(
+      administratorCookie.length > 0,
+      'administrator session is available for concurrent edit',
+    );
+    const competitorPolicy = {
+      minLength: 12,
+      maxLength: 128,
+      minUppercase: 1,
+      minLowercase: 1,
+      minDigits: 1,
+      minSymbols: 1,
+    };
+    const competitorSave = await http('/v1/admin/settings/password-policy', {
+      method: 'PUT',
+      headers: {
+        'content-type': 'application/json',
+        cookie: administratorCookie,
+        origin: base,
+        'sec-fetch-site': 'same-origin',
+        'if-match': '"1"',
+      },
+      body: JSON.stringify(competitorPolicy),
+    });
+    assert(competitorSave.status === 200, 'a separate editor advances the policy revision');
+    const competitorResult: unknown = await competitorSave.json();
+    assert(
+      typeof competitorResult === 'object' &&
+        competitorResult !== null &&
+        'policy' in competitorResult &&
+        typeof competitorResult.policy === 'object' &&
+        competitorResult.policy !== null &&
+        'minLength' in competitorResult.policy &&
+        competitorResult.policy.minLength === 12,
+      'the separate editor saved the competing policy',
+    );
+    const policyAfterCompetitor = await http('/v1/admin/settings/password-policy', {
+      headers: { cookie: administratorCookie },
+    });
+    const latestPolicy: unknown = await policyAfterCompetitor.json();
+    assert(
+      typeof latestPolicy === 'object' &&
+        latestPolicy !== null &&
+        'policy' in latestPolicy &&
+        typeof latestPolicy.policy === 'object' &&
+        latestPolicy.policy !== null &&
+        'minLength' in latestPolicy.policy &&
+        latestPolicy.policy.minLength === 12,
+      'a fresh read sees the competing policy',
+    );
+
+    await minimumLength.fill('11');
+    await page.getByRole('button', { name: 'Guardar cambios', exact: true }).click();
+    await page.getByText('La política cambió mientras la editabas', { exact: true }).waitFor();
+    assert((await minimumLength.inputValue()) === '11', 'conflict preserves the unsaved draft');
+    const conflictAlert = page.getByRole('alert');
+    assert(
+      (await conflictAlert.getByText('Versión vigente', { exact: true }).count()) === 1 &&
+        (await conflictAlert.locator('dd').first().textContent()) === '12' &&
+        (await conflictAlert.getByText('Revisión 2', { exact: true }).count()) === 1,
+      'conflict shows the latest policy for comparison',
+    );
+    assert(saveAttemptCount() === 2, 'a stale save is not retried automatically');
+    await page.getByRole('button', { name: 'Usar versión vigente como base', exact: true }).click();
+    assert((await minimumLength.inputValue()) === '11', 'rebasing retains the draft');
+    assert(saveAttemptCount() === 2, 'rebasing does not submit the draft automatically');
+    await page.getByRole('button', { name: 'Guardar cambios', exact: true }).click();
+    await page.getByText('Cambios guardados.', { exact: true }).waitFor();
+    assert(saveAttemptCount() === 3, 'the reviewed draft is saved only after explicit submission');
+
     await page.goto(`${base}/admin/`);
     await page.reload();
     await visible(page, 'Sesión de administración');

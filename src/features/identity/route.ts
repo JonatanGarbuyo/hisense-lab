@@ -55,6 +55,9 @@ import {
   AdminReaderSocialIdentityUnlinkSchema,
   AuthConfigSchema,
   AdminEffectivePasswordPolicySchema,
+  AdminPasswordPolicyEditRequestSchema,
+  AdminPasswordPolicySaveResultSchema,
+  AdminPasswordPolicyHistorySchema,
   CheckPasswordResetRequestSchema,
   CheckPasswordResetResultSchema,
   ConsumerJwksResponseSchema,
@@ -82,6 +85,10 @@ import {
 const adminReaderIfMatchHeaders = z
   .object({ 'if-match': z.string().min(1).max(128).optional() })
   .openapi('AdminReaderIfMatchHeaders');
+
+const adminPasswordPolicyIfMatchHeaders = z
+  .object({ 'if-match': z.string().min(1).max(128).optional() })
+  .openapi('AdminPasswordPolicyIfMatchHeaders');
 
 const adminReaderSocialIdentityHeaders = z
   .object({
@@ -731,8 +738,57 @@ export const adminEffectivePasswordPolicyRoute = createRoute({
     200: {
       content: { 'application/json': { schema: AdminEffectivePasswordPolicySchema } },
       description: 'The effective password policy and its source.',
+      headers: {
+        ETag: {
+          description: 'The current password policy revision for If-Match updates.',
+          schema: { type: 'string' },
+        },
+      },
     },
     ...problemResponses('Authorization or configuration failure as RFC 9457 Problem Details.'),
+  },
+});
+
+export const adminSavePasswordPolicyRoute = createRoute({
+  method: 'put',
+  path: '/admin/settings/password-policy',
+  operationId: 'saveAdminPasswordPolicy',
+  summary: 'Save the complete password policy',
+  description:
+    'Saves all six password creation rules with an If-Match revision. The current effective policy and its audit event commit atomically.',
+  tags: ['admin'],
+  request: {
+    headers: adminPasswordPolicyIfMatchHeaders,
+    body: { content: { 'application/json': { schema: AdminPasswordPolicyEditRequestSchema } } },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: AdminPasswordPolicySaveResultSchema } },
+      description: 'The effective saved policy and its new revision.',
+      headers: {
+        ETag: {
+          description: 'The resulting password policy revision.',
+          schema: { type: 'string' },
+        },
+      },
+    },
+    ...problemResponses('Validation, authorization, precondition, or persistence failure.'),
+  },
+});
+
+export const adminPasswordPolicyHistoryRoute = createRoute({
+  method: 'get',
+  path: '/admin/settings/password-policy/history',
+  operationId: 'listAdminPasswordPolicyHistory',
+  summary: 'Read password policy change history',
+  description: 'Returns private, read-only policy changes with the Administrator actor and time.',
+  tags: ['admin'],
+  responses: {
+    200: {
+      content: { 'application/json': { schema: AdminPasswordPolicyHistorySchema } },
+      description: 'The audit history of explicitly saved policies.',
+    },
+    ...problemResponses('Authorization or persistence failure.'),
   },
 });
 

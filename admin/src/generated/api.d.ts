@@ -425,6 +425,30 @@ export interface paths {
          * @description Returns the six effective password-creation rules and whether they come from deployment configuration or a saved database policy.
          */
         get: operations["getAdminEffectivePasswordPolicy"];
+        /**
+         * Save the complete password policy
+         * @description Saves all six password creation rules with an If-Match revision. The current effective policy and its audit event commit atomically.
+         */
+        put: operations["saveAdminPasswordPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/settings/password-policy/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read password policy change history
+         * @description Returns private, read-only policy changes with the Administrator actor and time.
+         */
+        get: operations["listAdminPasswordPolicyHistory"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1162,6 +1186,15 @@ export interface components {
                 minDigits: number;
                 minSymbols: number;
             };
+            fieldErrors?: components["schemas"]["AdminPasswordPolicyFieldErrors"];
+        };
+        AdminPasswordPolicyFieldErrors: {
+            minLength?: string;
+            maxLength?: string;
+            minUppercase?: string;
+            minLowercase?: string;
+            minDigits?: string;
+            minSymbols?: string;
         };
         PublicAdministratorInvitationInspectRequest: {
             token: string;
@@ -1428,6 +1461,34 @@ export interface components {
             policy: components["schemas"]["PasswordPolicy"];
             /** @enum {string} */
             source: "deployment" | "database";
+            revision: number;
+        };
+        AdminPasswordPolicySaveResult: components["schemas"]["AdminEffectivePasswordPolicy"] & {
+            changed: boolean;
+        };
+        AdminPasswordPolicyEditRequest: {
+            minLength: number;
+            maxLength: number;
+            minUppercase: number;
+            minLowercase: number;
+            minDigits: number;
+            minSymbols: number;
+        };
+        AdminPasswordPolicyHistory: {
+            items: components["schemas"]["AdminPasswordPolicyHistoryEntry"][];
+        };
+        AdminPasswordPolicyHistoryEntry: {
+            actor: {
+                id: string;
+                name: string;
+                /** Format: email */
+                email: string;
+            };
+            /** Format: date-time */
+            changedAt: string;
+            previousPolicy: components["schemas"]["PasswordPolicy"];
+            policy: components["schemas"]["PasswordPolicy"];
+            revision: number;
         };
         AdminMe: {
             /** @example abc123 */
@@ -3022,6 +3083,8 @@ export interface operations {
             /** @description The effective password policy and its source. */
             200: {
                 headers: {
+                    /** @description The current password policy revision for If-Match updates. */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3029,6 +3092,72 @@ export interface operations {
                 };
             };
             /** @description Authorization or configuration failure as RFC 9457 Problem Details. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    saveAdminPasswordPolicy: {
+        parameters: {
+            query?: never;
+            header?: {
+                "if-match"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AdminPasswordPolicyEditRequest"];
+            };
+        };
+        responses: {
+            /** @description The effective saved policy and its new revision. */
+            200: {
+                headers: {
+                    /** @description The resulting password policy revision. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPasswordPolicySaveResult"];
+                };
+            };
+            /** @description Validation, authorization, precondition, or persistence failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    listAdminPasswordPolicyHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The audit history of explicitly saved policies. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPasswordPolicyHistory"];
+                };
+            };
+            /** @description Authorization or persistence failure. */
             default: {
                 headers: {
                     [name: string]: unknown;

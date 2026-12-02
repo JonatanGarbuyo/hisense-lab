@@ -1,6 +1,10 @@
 import {
   AuthConfigSchema,
   AdminEffectivePasswordPolicySchema,
+  AdminPasswordPolicyEditRequestSchema,
+  AdminPasswordPolicySaveResultSchema,
+  AdminPasswordPolicyHistorySchema,
+  AdminPasswordPolicyFieldErrorsSchema,
   AdminAdministratorInvitationCreateSchema,
   AdminAdministratorInvitationListSchema,
   AdminAdministratorInvitationMessageSchema,
@@ -84,6 +88,10 @@ import {
   type AdminUserListQuery,
   type AuthConfig,
   type AdminEffectivePasswordPolicy,
+  type AdminPasswordPolicyEditRequest,
+  type AdminPasswordPolicySaveResult,
+  type AdminPasswordPolicyHistory,
+  type AdminPasswordPolicyFieldErrors,
   type PublicAdministratorInvitationAcceptRequest,
   type PublicAdministratorInvitationInspect,
   type AccountDetails,
@@ -95,11 +103,13 @@ export class ApiError extends Error {
   readonly logoutUser = false;
   readonly redirectTo: string;
   retryAfterSeconds?: number;
+  readonly fieldErrors?: AdminPasswordPolicyFieldErrors;
 
   constructor(
     readonly status: number,
     readonly code?: string,
     options?: ErrorOptions,
+    fieldErrors?: AdminPasswordPolicyFieldErrors,
   ) {
     const message =
       code === 'email-verification-required'
@@ -116,6 +126,7 @@ export class ApiError extends Error {
     super(message, options);
     this.name = 'ApiError';
     this.redirectTo = status === 401 ? '/login' : status === 403 ? '/denegado' : '/problema';
+    this.fieldErrors = fieldErrors;
   }
 }
 
@@ -148,7 +159,17 @@ async function request(
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const problem = ProblemDetailsSchema.safeParse(payload);
-    const error = new ApiError(response.status, problem.success ? problem.data.code : undefined);
+    const rawFieldErrors =
+      payload !== null && typeof payload === 'object' && 'fieldErrors' in payload
+        ? payload.fieldErrors
+        : undefined;
+    const fieldErrors = AdminPasswordPolicyFieldErrorsSchema.safeParse(rawFieldErrors);
+    const error = new ApiError(
+      response.status,
+      problem.success ? problem.data.code : undefined,
+      undefined,
+      fieldErrors.success ? fieldErrors.data : undefined,
+    );
     const retryAfter = Number(response.headers.get('retry-after'));
     if (Number.isFinite(retryAfter) && retryAfter > 0) error.retryAfterSeconds = retryAfter;
     throw error;
@@ -388,6 +409,31 @@ export async function adminEffectivePasswordPolicy(
 ): Promise<AdminEffectivePasswordPolicy> {
   const parsed = AdminEffectivePasswordPolicySchema.safeParse(
     await request('/v1/admin/settings/password-policy', undefined, signal),
+  );
+  if (!parsed.success) throw new ApiError(502);
+  return parsed.data;
+}
+
+export async function saveAdminPasswordPolicy(
+  policy: AdminPasswordPolicyEditRequest,
+  revision: number,
+): Promise<AdminPasswordPolicySaveResult> {
+  const body = AdminPasswordPolicyEditRequestSchema.safeParse(policy);
+  if (!body.success) throw new ApiError(400, 'password-policy-invalid');
+  const parsed = AdminPasswordPolicySaveResultSchema.safeParse(
+    await request('/v1/admin/settings/password-policy', body.data, undefined, 'PUT', {
+      'if-match': `"${String(revision)}"`,
+    }),
+  );
+  if (!parsed.success) throw new ApiError(502);
+  return parsed.data;
+}
+
+export async function adminPasswordPolicyHistory(
+  signal?: AbortSignal,
+): Promise<AdminPasswordPolicyHistory> {
+  const parsed = AdminPasswordPolicyHistorySchema.safeParse(
+    await request('/v1/admin/settings/password-policy/history', undefined, signal),
   );
   if (!parsed.success) throw new ApiError(502);
   return parsed.data;
