@@ -119,6 +119,7 @@ describe('pre-#308 Worker password-policy compatibility', () => {
   });
 
   it('uses deployment policy publicly while preserving legacy auth and the D1 override', async () => {
+    const password = 'Valid-Deploy42';
     expect(
       new Set(
         Object.keys(deploymentPolicy).filter(
@@ -128,8 +129,10 @@ describe('pre-#308 Worker password-policy compatibility', () => {
         ),
       ).size,
     ).toBe(6);
-    expect(evaluatePasswordRules('Abc-def12!', deploymentPolicy).valid).toBe(false);
-    expect(evaluatePasswordRules('Abc-def12!', passwordPolicyOverride).valid).toBe(true);
+    expect(evaluatePasswordRules(password, deploymentPolicy)).toMatchObject({ valid: true });
+    expect(evaluatePasswordRules(password, passwordPolicyOverride)).toMatchObject({
+      valid: false,
+    });
 
     const server = requireHarness();
     const config = await server.fetch('/v1/auth/config');
@@ -140,13 +143,13 @@ describe('pre-#308 Worker password-policy compatibility', () => {
     const registration = await server.fetch('/v1/auth/register', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Legacy User', email, password: 'Valid-Deploy-42!' }),
+      body: JSON.stringify({ name: 'Legacy User', email, password }),
     });
     expect(registration.status).toBe(201);
     const login = await server.fetch('/v1/auth/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email, password: 'Valid-Deploy-42!' }),
+      body: JSON.stringify({ email, password }),
     });
     expect(login.status).toBe(200);
     const cookie = login.headers.get('set-cookie')?.split(';')[0];
