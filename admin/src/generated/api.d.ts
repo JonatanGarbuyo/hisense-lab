@@ -457,6 +457,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/settings/password-policy/reset-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview the deployment password policy before reset
+         * @description Returns the exact deployment policy that would become effective, and an ETag covering its values and the current override revision.
+         */
+        get: operations["getAdminPasswordPolicyResetPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/settings/password-policy/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove the saved password policy override
+         * @description Removes the active override only when If-Match still matches the current override revision and all deployment values shown in the reset preview.
+         */
+        delete: operations["resetAdminPasswordPolicy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/me": {
         parameters: {
             query?: never;
@@ -1489,6 +1529,14 @@ export interface components {
             previousPolicy: components["schemas"]["PasswordPolicy"];
             policy: components["schemas"]["PasswordPolicy"];
             revision: number;
+        };
+        AdminPasswordPolicyResetPreview: {
+            deploymentPolicy: components["schemas"]["PasswordPolicy"];
+            revision: number;
+        };
+        AdminPasswordPolicyResetResult: components["schemas"]["AdminEffectivePasswordPolicy"] & {
+            /** @enum {boolean} */
+            changed: true;
         };
         AdminMe: {
             /** @example abc123 */
@@ -3158,6 +3206,70 @@ export interface operations {
                 };
             };
             /** @description Authorization or persistence failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    getAdminPasswordPolicyResetPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deployment policy and override revision to be confirmed. */
+            200: {
+                headers: {
+                    /** @description A precondition binding the override revision and all six deployment values. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPasswordPolicyResetPreview"];
+                };
+            };
+            /** @description Authorization, override, or configuration failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    resetAdminPasswordPolicy: {
+        parameters: {
+            query?: never;
+            header?: {
+                "if-match"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deployment policy is effective and the reset is audited. */
+            200: {
+                headers: {
+                    /** @description The next monotonic password policy revision. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPasswordPolicyResetResult"];
+                };
+            };
+            /** @description Authorization, precondition, or persistence failure. */
             default: {
                 headers: {
                     [name: string]: unknown;

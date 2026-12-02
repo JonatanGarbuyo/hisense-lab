@@ -102,6 +102,8 @@ import { createPasswordPolicyProblemDetails } from './problem.js';
 import { readEffectivePasswordPolicy } from './password-policy.js';
 import {
   readAdminPasswordPolicyHistory,
+  readAdminPasswordPolicyResetPreview,
+  resetAdminPasswordPolicy,
   saveAdminPasswordPolicy,
 } from './admin-password-policy.js';
 import {
@@ -130,6 +132,8 @@ import {
   adminEffectivePasswordPolicyRoute,
   adminSavePasswordPolicyRoute,
   adminPasswordPolicyHistoryRoute,
+  adminPasswordPolicyResetPreviewRoute,
+  adminPasswordPolicyResetRoute,
   adminRequestPasswordResetRoute,
   adminRequestVerificationRoute,
   adminResetPasswordRoute,
@@ -1485,6 +1489,91 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
         'private, no-store',
       );
     }
+  });
+
+  router.openapi(adminPasswordPolicyResetPreviewRoute, async (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    const runtime = requestIdentityRuntime(c, override);
+    const session = await runtime.resolveAdministratorSessionContext(
+      c.req.raw.headers,
+      c.get('requestId'),
+    );
+    if (session === null) return administratorSessionProblem(c);
+    const reader = createAdminUserReader({
+      auth: runtime.administration(),
+      db: c.env.DB,
+      userId: session.administrator.id,
+      headers: c.req.raw.headers,
+      emailPasswordEnabled: runtime.authPolicy.emailPasswordEnabled,
+      requireEmailVerification: runtime.authPolicy.requireEmailVerification,
+      socialProviders: runtime.authPolicy.socialProviders,
+    });
+    const access = await reader.current();
+    if (access.kind === 'forbidden')
+      return problem(c, 403, 'forbidden', 'Forbidden', 'Administrator access is required.');
+    if (access.kind === 'administrator-disabled')
+      return problem(c, 403, 'administrator-disabled', 'Administrator disabled');
+    const preview = await readAdminPasswordPolicyResetPreview({
+      db: c.env.DB,
+      deploymentPolicy: runtime.authPolicy.passwordPolicy,
+    });
+    if (preview.kind === 'not-overridden') return problem(c, 404, 'not-found', 'No saved policy');
+    if (preview.kind === 'internal-error')
+      return problem(
+        c,
+        503,
+        'service-unavailable',
+        'Service Unavailable',
+        undefined,
+        'private, no-store',
+      );
+    c.header('ETag', preview.etag);
+    return c.json(preview.value, 200, { 'Cache-Control': 'private, no-store' });
+  });
+
+  router.openapi(adminPasswordPolicyResetRoute, async (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    const runtime = requestIdentityRuntime(c, override);
+    const rejected = guardCookieMutation(c, runtime, 'private, no-store');
+    if (rejected !== null) return rejected;
+    const session = await runtime.resolveAdministratorSessionContext(
+      c.req.raw.headers,
+      c.get('requestId'),
+    );
+    if (session === null) return administratorSessionProblem(c);
+    const reader = createAdminUserReader({
+      auth: runtime.administration(),
+      db: c.env.DB,
+      userId: session.administrator.id,
+      headers: c.req.raw.headers,
+      emailPasswordEnabled: runtime.authPolicy.emailPasswordEnabled,
+      requireEmailVerification: runtime.authPolicy.requireEmailVerification,
+      socialProviders: runtime.authPolicy.socialProviders,
+    });
+    const access = await reader.current();
+    if (access.kind === 'forbidden')
+      return problem(c, 403, 'forbidden', 'Forbidden', 'Administrator access is required.');
+    if (access.kind === 'administrator-disabled')
+      return problem(c, 403, 'administrator-disabled', 'Administrator disabled');
+    const actor = await c.env.DB.prepare('SELECT id, name, email FROM admin_user WHERE id = ?')
+      .bind(session.administrator.id)
+      .first<{ id: string; name: string; email: string }>();
+    if (actor === null) return problem(c, 403, 'administrator-disabled', 'Administrator disabled');
+    const outcome = await resetAdminPasswordPolicy({
+      db: c.env.DB,
+      deploymentPolicy: runtime.authPolicy.passwordPolicy,
+      administrator: actor,
+      ifMatch: c.req.header('if-match'),
+      requestId: c.get('requestId'),
+    });
+    if (outcome.kind === 'precondition-required')
+      return problem(c, 428, 'precondition-required', 'If-Match required');
+    if (outcome.kind === 'stale-revision')
+      return problem(c, 412, 'stale-revision', 'Policy or deployment values have changed');
+    if (outcome.kind === 'internal-error')
+      return problem(c, 500, 'internal-error', 'Internal Server Error');
+    c.header('ETag', `"${String(outcome.value.revision)}"`);
+    return c.json(outcome.value, 200);
   });
 
   router.openapi(adminMeRoute, async (c) => {

@@ -3,6 +3,8 @@ import {
   AdminPasswordPolicyHistoryEntrySchema,
   type AdminPasswordPolicyEditRequest,
   type AdminPasswordPolicyHistory,
+  type AdminPasswordPolicyResetPreview,
+  type AdminPasswordPolicyResetResult,
   type AdminPasswordPolicySaveResult,
   type PasswordPolicy,
 } from './contract.js';
@@ -75,22 +77,58 @@ export async function saveAdminPasswordPolicy(input: {
     revision: nextRevision,
   });
   const policyJson = JSON.stringify(input.policy);
-  const mutation =
+  const advanceGeneration =
+    current.revision === 0
+      ? input.db
+          .prepare(
+            `INSERT INTO password_policy_generation (id, revision, mutation_token)
+             SELECT 1, ?, ?
+             WHERE NOT EXISTS (SELECT 1 FROM password_policy_override WHERE id = 1)
+             ON CONFLICT(id) DO NOTHING`,
+          )
+          .bind(nextRevision, mutationToken)
+      : input.db
+          .prepare(
+            `UPDATE password_policy_generation
+             SET revision = ?, mutation_token = ?
+             WHERE id = 1 AND revision = ? AND ${current.source === 'database' ? 'EXISTS (SELECT 1 FROM password_policy_override WHERE id = 1 AND revision = ? AND policy_json IS NOT NULL)' : 'NOT EXISTS (SELECT 1 FROM password_policy_override WHERE id = 1)'}`,
+          )
+          .bind(
+            nextRevision,
+            mutationToken,
+            current.revision,
+            ...(current.source === 'database' ? [current.revision] : []),
+          );
+  const overrideMutation =
     current.source === 'database'
       ? input.db
           .prepare(
             `UPDATE password_policy_override
              SET policy_json = ?, revision = ?, mutation_token = ?
-             WHERE id = 1 AND revision = ?`,
+             WHERE id = 1 AND revision = ? AND EXISTS (
+               SELECT 1 FROM password_policy_generation
+               WHERE id = 1 AND revision = ? AND mutation_token = ?
+             )`,
           )
-          .bind(policyJson, nextRevision, mutationToken, current.revision)
+          .bind(
+            policyJson,
+            nextRevision,
+            mutationToken,
+            current.revision,
+            nextRevision,
+            mutationToken,
+          )
       : input.db
           .prepare(
             `INSERT INTO password_policy_override (id, policy_json, revision, mutation_token)
-             VALUES (1, ?, ?, ?)
+             SELECT 1, ?, ?, ?
+             WHERE EXISTS (
+               SELECT 1 FROM password_policy_generation
+               WHERE id = 1 AND revision = ? AND mutation_token = ?
+             )
              ON CONFLICT(id) DO NOTHING`,
           )
-          .bind(policyJson, nextRevision, mutationToken);
+          .bind(policyJson, nextRevision, mutationToken, nextRevision, mutationToken);
   const audit = input.db
     .prepare(
       `INSERT INTO identity_event
@@ -98,9 +136,12 @@ export async function saveAdminPasswordPolicy(input: {
         result, request_id, problem_code, metadata)
        SELECT ?, 1, 'admin-password-policy-updated', ?, 'administrator', ?, 'deployment',
               'password-policy', 'success', ?, NULL, ?
-       WHERE EXISTS (
-         SELECT 1 FROM password_policy_override
-         WHERE id = 1 AND revision = ? AND mutation_token = ?
+        WHERE EXISTS (
+          SELECT 1 FROM password_policy_generation
+          WHERE id = 1 AND revision = ? AND mutation_token = ?
+        ) AND EXISTS (
+          SELECT 1 FROM password_policy_override
+          WHERE id = 1 AND revision = ? AND mutation_token = ?
        )`,
     )
     .bind(
@@ -111,11 +152,18 @@ export async function saveAdminPasswordPolicy(input: {
       metadata,
       nextRevision,
       mutationToken,
+      nextRevision,
+      mutationToken,
     );
 
   try {
-    const [mutationResult, auditResult] = await input.db.batch([mutation, audit]);
-    if ((mutationResult?.meta.changes ?? 0) !== 1) return { kind: 'stale-revision' };
+    const [generationResult, mutationResult, auditResult] = await input.db.batch([
+      advanceGeneration,
+      overrideMutation,
+      audit,
+    ]);
+    if ((generationResult?.meta.changes ?? 0) !== 1) return { kind: 'stale-revision' };
+    if ((mutationResult?.meta.changes ?? 0) !== 1) return { kind: 'internal-error' };
     if ((auditResult?.meta.changes ?? 0) !== 1) return { kind: 'internal-error' };
   } catch {
     return { kind: 'internal-error' };
@@ -132,6 +180,151 @@ export async function saveAdminPasswordPolicy(input: {
   };
 }
 
+export type ReadAdminPasswordPolicyResetPreviewOutcome =
+  | {
+      readonly kind: 'success';
+      readonly value: AdminPasswordPolicyResetPreview;
+      readonly etag: string;
+    }
+  | { readonly kind: 'not-overridden' }
+  | { readonly kind: 'internal-error' };
+
+export function passwordPolicyResetETag(revision: number, policy: PasswordPolicy): string {
+  const values = [
+    policy.minLength,
+    policy.maxLength,
+    policy.minUppercase,
+    policy.minLowercase,
+    policy.minDigits,
+    policy.minSymbols,
+  ];
+  return `"reset-${String(revision)}-${values.join('-')}"`;
+}
+
+export async function readAdminPasswordPolicyResetPreview(input: {
+  readonly db: D1Database;
+  readonly deploymentPolicy: PasswordPolicy;
+}): Promise<ReadAdminPasswordPolicyResetPreviewOutcome> {
+  try {
+    const current = await readEffectivePasswordPolicy(input.db, input.deploymentPolicy);
+    if (current.source !== 'database') return { kind: 'not-overridden' };
+    return {
+      kind: 'success',
+      value: {
+        deploymentPolicy: input.deploymentPolicy,
+        revision: current.revision,
+      },
+      etag: passwordPolicyResetETag(current.revision, input.deploymentPolicy),
+    };
+  } catch {
+    return { kind: 'internal-error' };
+  }
+}
+
+export type ResetAdminPasswordPolicyOutcome =
+  | { readonly kind: 'success'; readonly value: AdminPasswordPolicyResetResult }
+  | { readonly kind: 'precondition-required' }
+  | { readonly kind: 'stale-revision' }
+  | { readonly kind: 'internal-error' };
+
+export async function resetAdminPasswordPolicy(input: {
+  readonly db: D1Database;
+  readonly deploymentPolicy: PasswordPolicy;
+  readonly administrator: { readonly id: string; readonly name: string; readonly email: string };
+  readonly ifMatch: string | undefined;
+  readonly requestId: string;
+}): Promise<ResetAdminPasswordPolicyOutcome> {
+  if (input.ifMatch === undefined) return { kind: 'precondition-required' };
+
+  let current: Awaited<ReturnType<typeof readEffectivePasswordPolicy>>;
+  try {
+    current = await readEffectivePasswordPolicy(input.db, input.deploymentPolicy);
+  } catch {
+    return { kind: 'internal-error' };
+  }
+  if (
+    current.source !== 'database' ||
+    input.ifMatch !== passwordPolicyResetETag(current.revision, input.deploymentPolicy)
+  ) {
+    return { kind: 'stale-revision' };
+  }
+  const nextRevision = current.revision + 1;
+  if (!Number.isSafeInteger(nextRevision)) return { kind: 'internal-error' };
+
+  const mutationToken = crypto.randomUUID();
+  const metadata = JSON.stringify({
+    actor: input.administrator,
+    previousPolicy: current.policy,
+    policy: input.deploymentPolicy,
+    revision: nextRevision,
+  });
+  const advanceGeneration = input.db
+    .prepare(
+      `UPDATE password_policy_generation
+       SET revision = ?, mutation_token = ?
+       WHERE id = 1 AND revision = ? AND EXISTS (
+         SELECT 1 FROM password_policy_override
+         WHERE id = 1 AND revision = ? AND policy_json IS NOT NULL
+       )`,
+    )
+    .bind(nextRevision, mutationToken, current.revision, current.revision);
+  const removeOverride = input.db
+    .prepare(
+      `DELETE FROM password_policy_override
+       WHERE id = 1 AND revision = ? AND EXISTS (
+         SELECT 1 FROM password_policy_generation
+         WHERE id = 1 AND revision = ? AND mutation_token = ?
+       )`,
+    )
+    .bind(current.revision, nextRevision, mutationToken);
+  const audit = input.db
+    .prepare(
+      `INSERT INTO identity_event
+       (id, version, type, occurred_at, actor_realm, actor_id, subject_realm, subject_id,
+        result, request_id, problem_code, metadata)
+       SELECT ?, 1, 'admin-password-policy-reset', ?, 'administrator', ?, 'deployment',
+              'password-policy', 'success', ?, NULL, ?
+        WHERE EXISTS (
+          SELECT 1 FROM password_policy_generation
+          WHERE id = 1 AND revision = ? AND mutation_token = ?
+        ) AND NOT EXISTS (
+          SELECT 1 FROM password_policy_override WHERE id = 1
+        )`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      Date.now(),
+      input.administrator.id,
+      input.requestId,
+      metadata,
+      nextRevision,
+      mutationToken,
+    );
+
+  try {
+    const [generationResult, mutationResult, auditResult] = await input.db.batch([
+      advanceGeneration,
+      removeOverride,
+      audit,
+    ]);
+    if ((generationResult?.meta.changes ?? 0) !== 1) return { kind: 'stale-revision' };
+    if ((mutationResult?.meta.changes ?? 0) !== 1) return { kind: 'internal-error' };
+    if ((auditResult?.meta.changes ?? 0) !== 1) return { kind: 'internal-error' };
+  } catch {
+    return { kind: 'internal-error' };
+  }
+
+  return {
+    kind: 'success',
+    value: {
+      policy: input.deploymentPolicy,
+      source: 'deployment',
+      revision: nextRevision,
+      changed: true,
+    },
+  };
+}
+
 export async function readAdminPasswordPolicyHistory(
   db: D1Database,
 ): Promise<AdminPasswordPolicyHistory> {
@@ -139,7 +332,7 @@ export async function readAdminPasswordPolicyHistory(
     .prepare(
       `SELECT actor_id, occurred_at, metadata
        FROM identity_event
-       WHERE type = 'admin-password-policy-updated' AND version = 1
+       WHERE type IN ('admin-password-policy-updated', 'admin-password-policy-reset') AND version = 1
          AND actor_realm = 'administrator' AND result = 'success'
        ORDER BY occurred_at DESC, id DESC`,
     )

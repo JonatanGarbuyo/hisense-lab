@@ -57,6 +57,8 @@ export type AdminPasswordPolicyEditRequest = components['schemas']['AdminPasswor
 export type AdminPasswordPolicySaveResult = components['schemas']['AdminPasswordPolicySaveResult'];
 export type AdminPasswordPolicyHistory = components['schemas']['AdminPasswordPolicyHistory'];
 export type AdminPasswordPolicyFieldErrors = components['schemas']['AdminPasswordPolicyFieldErrors'];
+export type AdminPasswordPolicyResetPreview = components['schemas']['AdminPasswordPolicyResetPreview'];
+export type AdminPasswordPolicyResetResult = components['schemas']['AdminPasswordPolicyResetResult'];
 export type PasswordPolicy = components['schemas']['PasswordPolicy'];
 export type UpdateAccountDetails = components['schemas']['UpdateAccountDetails'];
 export type LoginRequest = components['schemas']['LoginRequest'];
@@ -159,6 +161,8 @@ export declare const AdminPasswordPolicyEditRequestSchema: ZodType<AdminPassword
 export declare const AdminPasswordPolicySaveResultSchema: ZodType<AdminPasswordPolicySaveResult>;
 export declare const AdminPasswordPolicyHistorySchema: ZodType<AdminPasswordPolicyHistory>;
 export declare const AdminPasswordPolicyFieldErrorsSchema: ZodType<components['schemas']['AdminPasswordPolicyFieldErrors']>;
+export declare const AdminPasswordPolicyResetPreviewSchema: ZodType<AdminPasswordPolicyResetPreview>;
+export declare const AdminPasswordPolicyResetResultSchema: ZodType<AdminPasswordPolicyResetResult>;
 export declare const AdminUserDetailParamsSchema: ZodType<AdminUserDetailParams>;
 export declare const AdminUserSchema: ZodType<AdminUser>;
 export declare const AdminUserListSchema: ZodType<AdminUserList>;

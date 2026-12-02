@@ -1188,6 +1188,114 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByText('Cambios guardados.', { exact: true }).waitFor();
     assert(saveAttemptCount() === 3, 'the reviewed draft is saved only after explicit submission');
 
+    phase = 'password policy reset confirmation and conflict';
+    let policyResetAttempts = 0;
+    const resetAttemptCount = () => policyResetAttempts;
+    page.on('request', (request) => {
+      if (
+        request.method() === 'DELETE' &&
+        new URL(request.url()).pathname === '/v1/admin/settings/password-policy/override'
+      )
+        policyResetAttempts += 1;
+    });
+    const resetTrigger = page.getByRole('button', {
+      name: 'Volver a los valores del despliegue',
+      exact: true,
+    });
+    await resetTrigger.click();
+    const resetDialog = page.getByRole('dialog');
+    await resetDialog.getByText('Símbolos mínimos', { exact: true }).waitFor();
+    assert(
+      JSON.stringify(await resetDialog.locator('dt').allTextContents()) ===
+        JSON.stringify([
+          'Longitud mínima',
+          'Longitud máxima',
+          'Mayúsculas mínimas',
+          'Minúsculas mínimas',
+          'Dígitos mínimos',
+          'Símbolos mínimos',
+        ]) &&
+        JSON.stringify(await resetDialog.locator('dd').allTextContents()) ===
+          JSON.stringify(['8', '128', '1', '1', '1', '0']),
+      'reset confirmation displays the exact six deployment rules',
+    );
+    await page.keyboard.press('Escape');
+    await resetDialog.waitFor({ state: 'hidden' });
+    assert(resetAttemptCount() === 0, 'cancelling the reset performs no mutation');
+    const policyAfterCancellation = await http('/v1/admin/settings/password-policy', {
+      headers: { cookie: administratorCookie },
+    });
+    const retainedOverride: unknown = await policyAfterCancellation.json();
+    assert(
+      typeof retainedOverride === 'object' &&
+        retainedOverride !== null &&
+        'source' in retainedOverride &&
+        retainedOverride.source === 'database',
+      'cancelling leaves the saved override effective',
+    );
+
+    await resetTrigger.click();
+    await resetDialog.getByText('Símbolos mínimos', { exact: true }).waitFor();
+    const competitorResetConflict = await http('/v1/admin/settings/password-policy', {
+      method: 'PUT',
+      headers: {
+        'content-type': 'application/json',
+        cookie: administratorCookie,
+        origin: base,
+        'sec-fetch-site': 'same-origin',
+        'if-match': '"3"',
+      },
+      body: JSON.stringify({
+        minLength: 14,
+        maxLength: 128,
+        minUppercase: 1,
+        minLowercase: 1,
+        minDigits: 1,
+        minSymbols: 1,
+      }),
+    });
+    assert(
+      competitorResetConflict.status === 200,
+      'a concurrent edit advances the override revision',
+    );
+    await page.getByRole('button', { name: 'Confirmar restablecimiento', exact: true }).focus();
+    await page.keyboard.press('Enter');
+    await page
+      .getByText(
+        'La política o los valores del despliegue cambiaron. La versión vigente se recargó; vuelve a revisar y confirmar el restablecimiento.',
+        { exact: true },
+      )
+      .waitFor();
+    await resetDialog.waitFor({ state: 'hidden' });
+    assert(resetAttemptCount() === 1, 'a stale reset is attempted once without automatic retry');
+    await page.getByText('Origen: Política guardada en D1', { exact: true }).waitFor();
+
+    await resetTrigger.click();
+    await resetDialog.getByText('Símbolos mínimos', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Confirmar restablecimiento', exact: true }).focus();
+    await page.keyboard.press('Enter');
+    await page
+      .getByText('La política volvió a los valores del despliegue.', { exact: true })
+      .waitFor();
+    await page.getByText('Origen: Configuración del despliegue', { exact: true }).waitFor();
+    assert(resetAttemptCount() === 2, 'reset happens only after an explicit fresh confirmation');
+    const policyAfterReset = await http('/v1/admin/settings/password-policy', {
+      headers: { cookie: administratorCookie },
+    });
+    const inheritedPolicy: unknown = await policyAfterReset.json();
+    assert(
+      typeof inheritedPolicy === 'object' &&
+        inheritedPolicy !== null &&
+        'source' in inheritedPolicy &&
+        inheritedPolicy.source === 'deployment' &&
+        'policy' in inheritedPolicy &&
+        typeof inheritedPolicy.policy === 'object' &&
+        inheritedPolicy.policy !== null &&
+        'minLength' in inheritedPolicy.policy &&
+        inheritedPolicy.policy.minLength === 8,
+      'confirmed reset applies the deployment policy',
+    );
+
     await page.goto(`${base}/admin/`);
     await page.reload();
     await visible(page, 'Sesión de administración');

@@ -58,6 +58,8 @@ import {
   AdminPasswordPolicyEditRequestSchema,
   AdminPasswordPolicySaveResultSchema,
   AdminPasswordPolicyHistorySchema,
+  AdminPasswordPolicyResetPreviewSchema,
+  AdminPasswordPolicyResetResultSchema,
   CheckPasswordResetRequestSchema,
   CheckPasswordResetResultSchema,
   ConsumerJwksResponseSchema,
@@ -789,6 +791,54 @@ export const adminPasswordPolicyHistoryRoute = createRoute({
       description: 'The audit history of explicitly saved policies.',
     },
     ...problemResponses('Authorization or persistence failure.'),
+  },
+});
+
+export const adminPasswordPolicyResetPreviewRoute = createRoute({
+  method: 'get',
+  path: '/admin/settings/password-policy/reset-preview',
+  operationId: 'getAdminPasswordPolicyResetPreview',
+  summary: 'Preview the deployment password policy before reset',
+  description:
+    'Returns the exact deployment policy that would become effective, and an ETag covering its values and the current override revision.',
+  tags: ['admin'],
+  responses: {
+    200: {
+      content: { 'application/json': { schema: AdminPasswordPolicyResetPreviewSchema } },
+      description: 'The deployment policy and override revision to be confirmed.',
+      headers: {
+        ETag: {
+          description:
+            'A precondition binding the override revision and all six deployment values.',
+          schema: { type: 'string' },
+        },
+      },
+    },
+    ...problemResponses('Authorization, override, or configuration failure.'),
+  },
+});
+
+export const adminPasswordPolicyResetRoute = createRoute({
+  method: 'delete',
+  path: '/admin/settings/password-policy/override',
+  operationId: 'resetAdminPasswordPolicy',
+  summary: 'Remove the saved password policy override',
+  description:
+    'Removes the active override only when If-Match still matches the current override revision and all deployment values shown in the reset preview.',
+  tags: ['admin'],
+  request: { headers: adminPasswordPolicyIfMatchHeaders },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: AdminPasswordPolicyResetResultSchema } },
+      description: 'The deployment policy is effective and the reset is audited.',
+      headers: {
+        ETag: {
+          description: 'The next monotonic password policy revision.',
+          schema: { type: 'string' },
+        },
+      },
+    },
+    ...problemResponses('Authorization, precondition, or persistence failure.'),
   },
 });
 

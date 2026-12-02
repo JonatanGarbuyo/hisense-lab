@@ -8,6 +8,8 @@ export {
   AdminPasswordPolicyEditRequestSchema,
   AdminPasswordPolicySaveResultSchema,
   AdminPasswordPolicyHistorySchema,
+  AdminPasswordPolicyResetPreviewSchema,
+  AdminPasswordPolicyResetResultSchema,
   AdminPasswordPolicyFieldErrorsSchema,
   AdminAdministratorAccessRequestSchema,
   AdminAdministratorAccessResultSchema,
