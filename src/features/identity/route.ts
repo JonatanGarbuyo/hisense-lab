@@ -54,6 +54,7 @@ import {
   AdminReaderSocialIdentityParamsSchema,
   AdminReaderSocialIdentityUnlinkSchema,
   AuthConfigSchema,
+  AdminEffectivePasswordPolicySchema,
   CheckPasswordResetRequestSchema,
   CheckPasswordResetResultSchema,
   ConsumerJwksResponseSchema,
@@ -715,6 +716,23 @@ export const authConfigRoute = createRoute({
       description: 'The effective public authentication configuration.',
     },
     ...problemResponses('Configuration failure as RFC 9457 Problem Details.'),
+  },
+});
+
+export const adminEffectivePasswordPolicyRoute = createRoute({
+  method: 'get',
+  path: '/admin/settings/password-policy',
+  operationId: 'getAdminEffectivePasswordPolicy',
+  summary: 'Read the effective password policy',
+  description:
+    'Returns the six effective password-creation rules and whether they come from deployment configuration or a saved database policy.',
+  tags: ['admin'],
+  responses: {
+    200: {
+      content: { 'application/json': { schema: AdminEffectivePasswordPolicySchema } },
+      description: 'The effective password policy and its source.',
+    },
+    ...problemResponses('Authorization or configuration failure as RFC 9457 Problem Details.'),
   },
 });
 

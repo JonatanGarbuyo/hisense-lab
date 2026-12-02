@@ -4,6 +4,7 @@
 export {
   AccountDetailsSchema,
   AuthConfigSchema,
+  AdminEffectivePasswordPolicySchema,
   AdminAdministratorAccessRequestSchema,
   AdminAdministratorAccessResultSchema,
   AdminAdministratorInvitationSchema,

@@ -998,6 +998,77 @@ export async function runAdminBrowserTest(): Promise<void> {
     await visible(page, 'Sesión de administración');
     await page.getByText(admin, { exact: true }).first().waitFor();
     await page.getByText('Correo verificado', { exact: true }).waitFor();
+    phase = 'password policy cached refetch failure and retry';
+    let passwordPolicyReads = 0;
+    let releasePolicyFailure!: () => void;
+    let markPolicyFailureStarted!: () => void;
+    const policyFailureGate = new Promise<void>((resolve) => {
+      releasePolicyFailure = resolve;
+    });
+    const policyFailureStarted = new Promise<void>((resolve) => {
+      markPolicyFailureStarted = resolve;
+    });
+    await page.context().route('**/v1/admin/settings/password-policy', async (route) => {
+      passwordPolicyReads += 1;
+      if (passwordPolicyReads === 2) {
+        markPolicyFailureStarted();
+        await policyFailureGate;
+        await route.fulfill({
+          status: 503,
+          contentType: 'application/problem+json',
+          body: JSON.stringify(fixtureProblem(503, 'service-unavailable')),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    const settingsLink = page.getByRole('link', { name: 'Política de contraseñas', exact: true });
+    await settingsLink.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForURL('**/admin/settings/password-policy');
+    await page.getByText('Reglas vigentes', { exact: true }).waitFor();
+    await page.getByText('Origen: Configuración del despliegue', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Inicio', exact: true }).click();
+    await visible(page, 'Sesión de administración');
+    await page.getByRole('link', { name: 'Política de contraseñas', exact: true }).click();
+    await policyFailureStarted;
+    const cachedRulesWereVisibleDuringRefetch =
+      (await page.getByText('Reglas vigentes', { exact: true }).count()) === 1 &&
+      (await page.getByText('Longitud mínima', { exact: true }).count()) === 1;
+    releasePolicyFailure();
+    assert(cachedRulesWereVisibleDuringRefetch, 'cached policy remains available during refetch');
+    await page.getByText('No pudimos consultar la política', { exact: true }).waitFor();
+    assert(
+      (await page.getByText('Reglas vigentes', { exact: true }).count()) === 0 &&
+        (await page.getByText('Longitud mínima', { exact: true }).count()) === 0,
+      'failed refetch hides cached policy values',
+    );
+    await page.getByRole('button', { name: 'Reintentar', exact: true }).click();
+    await page.getByText('Reglas vigentes', { exact: true }).waitFor();
+    for (const label of [
+      'Longitud mínima',
+      'Longitud máxima',
+      'Mayúsculas mínimas',
+      'Minúsculas mínimas',
+      'Dígitos mínimos',
+      'Símbolos mínimos',
+    ])
+      await page.getByText(label, { exact: true }).waitFor();
+    await page.getByText('Origen: Configuración del despliegue', { exact: true }).waitFor();
+    await page
+      .getByText('Estas reglas se aplican sólo al crear o reemplazar contraseñas.', {
+        exact: false,
+      })
+      .waitFor();
+    await page.setViewportSize({ width: 360, height: 740 });
+    const mobileWidth = await page.evaluate<number>('window.innerWidth');
+    const documentWidth = await page.evaluate<number>('document.documentElement.scrollWidth');
+    assert(
+      documentWidth <= mobileWidth,
+      `password policy fits mobile viewport: ${String(documentWidth)}px > ${String(mobileWidth)}px`,
+    );
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${base}/admin/`);
     await page.reload();
     await visible(page, 'Sesión de administración');
     await page.goto(`${base}/admin/unknown-route`);

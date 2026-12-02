@@ -22,7 +22,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
-import { House, List, Shell } from "lucide-react";
+import { House, List, Settings, Shell } from "lucide-react";
 
 /**
  * Navigation sidebar displaying menu items, allowing users to navigate between different sections of the application.
@@ -40,6 +40,7 @@ export function AppSidebar() {
   const hasDashboard = useHasDashboard();
   const resources = useResourceDefinitions();
   const { openMobile, setOpenMobile } = useSidebar();
+  const settingsMatch = useMatch({ path: "/settings/password-policy", end: true });
   const handleClick = () => {
     if (openMobile) {
       setOpenMobile(false);
@@ -67,6 +68,15 @@ export function AppSidebar() {
               {hasDashboard ? (
                 <DashboardMenuItem onClick={handleClick} />
               ) : null}
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  render={<LinkBase to="/settings/password-policy" onClick={handleClick} />}
+                  isActive={!!settingsMatch}
+                >
+                  <Settings />
+                  Política de contraseñas
+                </SidebarMenuButton>
+              </SidebarMenuItem>
               {Object.keys(resources)
                 .filter((name) => resources[name]?.hasList)
                 .map((name) => (

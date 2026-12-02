@@ -172,12 +172,34 @@ beforeEach(async () => {
     db.prepare('DELETE FROM "email_verification_token"'),
     db.prepare('DELETE FROM "admin_bootstrap_attempt"'),
     db.prepare('DELETE FROM "admin_bootstrap_guard"'),
+    db.prepare('DELETE FROM password_policy_override'),
     db.prepare('DELETE FROM "user"'),
   ]);
   mailer.clear();
 });
 
 describe('POST /v1/admin/auth/bootstrap', () => {
+  it('validates Administrator bootstrap passwords against the effective override', async () => {
+    await workerEnv.DB.prepare(
+      'INSERT INTO password_policy_override (id, policy_json) VALUES (1, ?)',
+    )
+      .bind(
+        JSON.stringify({
+          minLength: 22,
+          maxLength: 96,
+          minUppercase: 2,
+          minLowercase: 2,
+          minDigits: 2,
+          minSymbols: 1,
+        }),
+      )
+      .run();
+    const response = await post(ADMIN_BOOTSTRAP_PATH, adminInput);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: 'password-policy-violation' });
+    expect(await adminCount()).toBe(0);
+  });
+
   it('creates the first administrator with the admin role through Better Auth APIs', async () => {
     const res = await post(ADMIN_BOOTSTRAP_PATH, adminInput);
 
@@ -273,6 +295,42 @@ describe('POST /v1/admin/auth/bootstrap', () => {
       realm: 'administrator',
     });
     expect((await get('/v1/me', { cookie })).status).toBe(401);
+
+    const settings = await get('/v1/admin/settings/password-policy', { cookie });
+    expect(settings.status).toBe(200);
+    expect(settings.headers.get('cache-control')).toContain('no-store');
+    expect(await settings.json()).toMatchObject({
+      source: 'deployment',
+      policy: {
+        minLength: 8,
+        maxLength: 128,
+        minUppercase: 1,
+        minLowercase: 1,
+        minDigits: 1,
+        minSymbols: 0,
+      },
+    });
+
+    const databasePolicy = {
+      ...TEST_PASSWORD_POLICY,
+      minLength: TEST_PASSWORD_POLICY.minLength + 1,
+    };
+    await workerEnv.DB.prepare(
+      'INSERT INTO password_policy_override (id, policy_json) VALUES (1, ?)',
+    )
+      .bind(JSON.stringify(databasePolicy))
+      .run();
+    const savedSettings = await get('/v1/admin/settings/password-policy', { cookie });
+    expect(savedSettings.status).toBe(200);
+    expect(await savedSettings.json()).toMatchObject({
+      source: 'database',
+      policy: databasePolicy,
+    });
+    await workerEnv.DB.prepare('UPDATE password_policy_override SET policy_json = ? WHERE id = 1')
+      .bind('{invalid-json')
+      .run();
+    expect((await get('/v1/admin/settings/password-policy', { cookie })).status).toBe(503);
+    expect((await get('/v1/admin/me', { cookie })).status).toBe(200);
   });
 
   it('serializes concurrent first-admin bootstraps with one durable winner', async () => {

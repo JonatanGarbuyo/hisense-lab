@@ -924,6 +924,25 @@
           "minSymbols"
         ]
       },
+      "AdminEffectivePasswordPolicy": {
+        "type": "object",
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/PasswordPolicy"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "deployment",
+              "database"
+            ]
+          }
+        },
+        "required": [
+          "policy",
+          "source"
+        ]
+      },
       "AdminMe": {
         "type": "object",
         "properties": {
@@ -4211,6 +4230,38 @@
           },
           "default": {
             "description": "Configuration failure as RFC 9457 Problem Details.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/settings/password-policy": {
+      "get": {
+        "operationId": "getAdminEffectivePasswordPolicy",
+        "summary": "Read the effective password policy",
+        "description": "Returns the six effective password-creation rules and whether they come from deployment configuration or a saved database policy.",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "The effective password policy and its source.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminEffectivePasswordPolicy"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Authorization or configuration failure as RFC 9457 Problem Details.",
             "content": {
               "application/problem+json": {
                 "schema": {
