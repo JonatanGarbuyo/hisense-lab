@@ -1,5 +1,6 @@
 import { z } from '@hono/zod-openapi';
 import { ProblemDetailsSchema, createProblem } from '../../shared/problem.js';
+import { AdminPasswordPolicyFieldErrorsSchema } from './contract.js';
 import {
   PasswordPolicyProblemSchema,
   PasswordPolicyRuleSchema,
@@ -17,6 +18,7 @@ export const IdentityProblemDetailsSchema = z
       .optional()
       .openapi({ example: ['min-uppercase'] }),
     passwordPolicy: PasswordPolicyProblemSchema.optional(),
+    fieldErrors: AdminPasswordPolicyFieldErrorsSchema.optional(),
   })
   .openapi('IdentityProblemDetails');
 

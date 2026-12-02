@@ -43,8 +43,76 @@ export const AdminEffectivePasswordPolicySchema = z
   .object({
     policy: PasswordPolicySchema,
     source: z.enum(['deployment', 'database']),
+    revision: z.number().int().min(0),
   })
   .openapi('AdminEffectivePasswordPolicy');
+
+const PasswordPolicyEditFieldsSchema = z.object({
+  minLength: z.number().int().min(8).max(128),
+  maxLength: z.number().int().min(8).max(128),
+  minUppercase: z.number().int().min(0).max(128),
+  minLowercase: z.number().int().min(0).max(128),
+  minDigits: z.number().int().min(0).max(128),
+  minSymbols: z.number().int().min(0).max(128),
+});
+
+export const AdminPasswordPolicyEditRequestSchema = PasswordPolicyEditFieldsSchema.strict()
+  .superRefine((policy, context) => {
+    if (policy.minLength > policy.maxLength) {
+      context.addIssue({
+        code: 'custom',
+        path: ['minLength'],
+        message: 'La longitud mínima no puede superar la máxima.',
+      });
+    }
+    if (
+      policy.minUppercase + policy.minLowercase + policy.minDigits + policy.minSymbols >
+      policy.maxLength
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['maxLength'],
+        message: 'La suma de composición no puede superar la longitud máxima.',
+      });
+    }
+  })
+  .openapi('AdminPasswordPolicyEditRequest');
+
+export const AdminPasswordPolicySaveResultSchema = AdminEffectivePasswordPolicySchema.extend({
+  changed: z.boolean(),
+}).openapi('AdminPasswordPolicySaveResult');
+
+export const AdminPasswordPolicyHistoryEntrySchema = z
+  .object({
+    actor: z.object({
+      id: z.string().min(1),
+      name: z.string().min(1),
+      email: z.email(),
+    }),
+    changedAt: z.iso.datetime(),
+    previousPolicy: PasswordPolicySchema,
+    policy: PasswordPolicySchema,
+    revision: z.number().int().min(1),
+  })
+  .strict()
+  .openapi('AdminPasswordPolicyHistoryEntry');
+
+export const AdminPasswordPolicyHistorySchema = z
+  .object({ items: z.array(AdminPasswordPolicyHistoryEntrySchema) })
+  .strict()
+  .openapi('AdminPasswordPolicyHistory');
+
+export const AdminPasswordPolicyFieldErrorsSchema = z
+  .object({
+    minLength: z.string().optional(),
+    maxLength: z.string().optional(),
+    minUppercase: z.string().optional(),
+    minLowercase: z.string().optional(),
+    minDigits: z.string().optional(),
+    minSymbols: z.string().optional(),
+  })
+  .strict()
+  .openapi('AdminPasswordPolicyFieldErrors');
 
 export const RegisterRequestSchema = z
   .object({
@@ -1209,6 +1277,9 @@ export const ConsumerJwksResponseSchema = z
 export type ReaderStateResponse = z.infer<typeof ReaderStateResponseSchema>;
 export type AuthConfig = z.infer<typeof AuthConfigSchema>;
 export type AdminEffectivePasswordPolicy = z.infer<typeof AdminEffectivePasswordPolicySchema>;
+export type AdminPasswordPolicyEditRequest = z.infer<typeof AdminPasswordPolicyEditRequestSchema>;
+export type AdminPasswordPolicySaveResult = z.infer<typeof AdminPasswordPolicySaveResultSchema>;
+export type AdminPasswordPolicyHistory = z.infer<typeof AdminPasswordPolicyHistorySchema>;
 export type ConsumerJsonWebKey = z.infer<typeof ConsumerJsonWebKeySchema>;
 export type ConsumerJwksResponse = z.infer<typeof ConsumerJwksResponseSchema>;
 

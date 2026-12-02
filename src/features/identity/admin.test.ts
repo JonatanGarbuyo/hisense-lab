@@ -58,6 +58,43 @@ async function get(
   return app.request(path, { method: 'GET', headers }, testEnv(init.overrides));
 }
 
+async function authenticatedAdministratorCookie(): Promise<string> {
+  const bootstrap = await post(ADMIN_BOOTSTRAP_PATH, adminInput);
+  expect(bootstrap.status).toBe(201);
+  await workerEnv.DB.prepare('UPDATE admin_user SET email_verified = 1 WHERE email = ?')
+    .bind(adminInput.email)
+    .run();
+  const login = await post('/v1/admin/auth/login', {
+    email: adminInput.email,
+    password: adminInput.password,
+  });
+  expect(login.status).toBe(200);
+  const cookie = sessionCookieFrom(login);
+  if (cookie === null) throw new Error('Administrator login did not issue a session cookie.');
+  return cookie;
+}
+
+async function savePasswordPolicy(
+  body: unknown,
+  cookie: string,
+  ifMatch: string | undefined,
+): Promise<Response> {
+  return app.request(
+    '/v1/admin/settings/password-policy',
+    {
+      method: 'PUT',
+      headers: {
+        'content-type': 'application/json',
+        cookie,
+        origin: 'http://localhost',
+        ...(ifMatch === undefined ? {} : { 'if-match': ifMatch }),
+      },
+      body: JSON.stringify(body),
+    },
+    testEnv(),
+  );
+}
+
 function sessionCookieFrom(res: Response): string | null {
   const setCookie = res.headers.get('set-cookie');
   if (setCookie === null) {
@@ -172,6 +209,7 @@ beforeEach(async () => {
     db.prepare('DELETE FROM "email_verification_token"'),
     db.prepare('DELETE FROM "admin_bootstrap_attempt"'),
     db.prepare('DELETE FROM "admin_bootstrap_guard"'),
+    db.prepare("DELETE FROM identity_event WHERE type = 'admin-password-policy-updated'"),
     db.prepare('DELETE FROM password_policy_override'),
     db.prepare('DELETE FROM "user"'),
   ]);
@@ -1003,5 +1041,233 @@ describe('POST /v1/admin/auth/bootstrap', () => {
     expect(transcript).not.toContain('Another-horse-42');
     expect(transcript).not.toContain('admin@example.com');
     expect(transcript).not.toContain('second-admin@example.com');
+  });
+
+  it('validates and atomically saves an optimistic password-policy revision with private history', async () => {
+    const cookie = await authenticatedAdministratorCookie();
+    expect((await get('/v1/admin/settings/password-policy/history')).status).toBe(401);
+    const inherited = await get('/v1/admin/settings/password-policy', { cookie });
+    expect(inherited.status).toBe(200);
+    expect(inherited.headers.get('etag')).toBe('"0"');
+    expect(await inherited.json()).toMatchObject({
+      source: 'deployment',
+      revision: 0,
+      policy: {
+        minLength: 8,
+        maxLength: 128,
+        minUppercase: 1,
+        minLowercase: 1,
+        minDigits: 1,
+        minSymbols: 0,
+      },
+    });
+
+    for (const [invalidPolicy, field] of [
+      [
+        {
+          minLength: 7,
+          maxLength: 16,
+          minUppercase: 2,
+          minLowercase: 2,
+          minDigits: 2,
+          minSymbols: 2,
+        },
+        'minLength',
+      ],
+      [
+        {
+          minLength: 20,
+          maxLength: 16,
+          minUppercase: 2,
+          minLowercase: 2,
+          minDigits: 2,
+          minSymbols: 1,
+        },
+        'minLength',
+      ],
+      [
+        {
+          minLength: 8,
+          maxLength: 8,
+          minUppercase: 3,
+          minLowercase: 3,
+          minDigits: 3,
+          minSymbols: 0,
+        },
+        'maxLength',
+      ],
+      [
+        {
+          minLength: 8,
+          maxLength: 16,
+          minUppercase: 1,
+          minLowercase: 1,
+          minDigits: 1,
+          minSymbols: -1,
+        },
+        'minSymbols',
+      ],
+      [
+        {
+          minLength: 8,
+          maxLength: 129,
+          minUppercase: 1,
+          minLowercase: 1,
+          minDigits: 1,
+          minSymbols: 0,
+        },
+        'maxLength',
+      ],
+    ] as const) {
+      const invalid = await savePasswordPolicy(invalidPolicy, cookie, '"0"');
+      expect(invalid.status).toBe(400);
+      const invalidBody: unknown = await invalid.json();
+      expect(invalidBody).toMatchObject({ code: 'password-policy-invalid' });
+      if (
+        typeof invalidBody !== 'object' ||
+        invalidBody === null ||
+        !('fieldErrors' in invalidBody) ||
+        typeof invalidBody.fieldErrors !== 'object' ||
+        invalidBody.fieldErrors === null ||
+        !(field in invalidBody.fieldErrors)
+      ) {
+        throw new Error(`Expected a validation error for ${field}.`);
+      }
+      const matchedError = Object.entries(invalidBody.fieldErrors).find(([key]) => key === field);
+      expect(typeof matchedError?.[1]).toBe('string');
+    }
+    const missingPrecondition = await savePasswordPolicy(TEST_PASSWORD_POLICY, cookie, undefined);
+    expect(missingPrecondition.status).toBe(428);
+    const malformedPrecondition = await savePasswordPolicy(TEST_PASSWORD_POLICY, cookie, '0');
+    expect(malformedPrecondition.status).toBe(400);
+    expect(await malformedPrecondition.json()).toMatchObject({ code: 'bad-request' });
+    const crossOrigin = await app.request(
+      '/v1/admin/settings/password-policy',
+      {
+        method: 'PUT',
+        headers: {
+          'content-type': 'application/json',
+          cookie,
+          origin: 'https://untrusted.example',
+          'if-match': '"0"',
+        },
+        body: JSON.stringify(TEST_PASSWORD_POLICY),
+      },
+      testEnv(),
+    );
+    expect(crossOrigin.status).toBe(403);
+
+    const updatedPolicy = {
+      minLength: 32,
+      maxLength: 64,
+      minUppercase: 2,
+      minLowercase: 2,
+      minDigits: 2,
+      minSymbols: 1,
+    };
+    const saved = await savePasswordPolicy(updatedPolicy, cookie, '"0"');
+    expect(saved.status).toBe(200);
+    expect(saved.headers.get('etag')).toBe('"1"');
+    expect(await saved.json()).toMatchObject({
+      policy: updatedPolicy,
+      source: 'database',
+      revision: 1,
+      changed: true,
+    });
+    expect(await (await get('/v1/auth/config')).json()).toMatchObject({
+      passwordPolicy: updatedPolicy,
+    });
+    expect((await get('/v1/admin/me', { cookie })).status).toBe(200);
+    expect(
+      (
+        await post('/v1/admin/auth/login', {
+          email: adminInput.email,
+          password: adminInput.password,
+        })
+      ).status,
+    ).toBe(200);
+    const oldCredentialRegistration = await post('/v1/auth/register', {
+      name: 'Policy Test Reader',
+      email: 'policy-test-reader@example.com',
+      password: adminInput.password,
+    });
+    expect(oldCredentialRegistration.status).toBe(400);
+    expect(await oldCredentialRegistration.json()).toMatchObject({
+      code: 'password-policy-violation',
+    });
+
+    const history = await get('/v1/admin/settings/password-policy/history', { cookie });
+    expect(history.status).toBe(200);
+    const historyBody = await history.json();
+    expect(historyBody).toMatchObject({
+      items: [
+        {
+          actor: { name: adminInput.name, email: adminInput.email },
+          previousPolicy: {
+            minLength: 8,
+            maxLength: 128,
+            minUppercase: 1,
+            minLowercase: 1,
+            minDigits: 1,
+            minSymbols: 0,
+          },
+          policy: updatedPolicy,
+        },
+      ],
+    });
+    expect(JSON.stringify(historyBody)).not.toContain(adminInput.password);
+  });
+
+  it('rejects stale and concurrent policy edits and treats a no-op as no new revision', async () => {
+    const cookie = await authenticatedAdministratorCookie();
+    const inherited = await get('/v1/admin/settings/password-policy', { cookie });
+    const initialEtag = inherited.headers.get('etag') ?? '';
+    const firstPolicy = { ...TEST_PASSWORD_POLICY, minLength: 11 };
+    const secondPolicy = { ...TEST_PASSWORD_POLICY, minLength: 12 };
+    const [first, second] = await Promise.all([
+      savePasswordPolicy(firstPolicy, cookie, initialEtag),
+      savePasswordPolicy(secondPolicy, cookie, initialEtag),
+    ]);
+    expect([first.status, second.status].sort()).toEqual([200, 412]);
+
+    const current = await get('/v1/admin/settings/password-policy', { cookie });
+    const currentPolicy = (await current.json()) as { policy: typeof TEST_PASSWORD_POLICY };
+    const noOp = await savePasswordPolicy(
+      currentPolicy.policy,
+      cookie,
+      current.headers.get('etag') ?? '',
+    );
+    expect(noOp.status).toBe(200);
+    expect(noOp.headers.get('etag')).toBe(current.headers.get('etag'));
+    expect(await noOp.json()).toMatchObject({ changed: false });
+
+    const stale = await savePasswordPolicy(firstPolicy, cookie, initialEtag);
+    expect(stale.status).toBe(412);
+    const history = await get('/v1/admin/settings/password-policy/history', { cookie });
+    expect(history.status).toBe(200);
+    expect(await history.json()).toMatchObject({ items: [{ policy: currentPolicy.policy }] });
+    const historyCount = await workerEnv.DB.prepare(
+      "SELECT COUNT(*) AS total FROM identity_event WHERE type = 'admin-password-policy-updated'",
+    ).first<{ total: number }>();
+    expect(historyCount?.total).toBe(1);
+  });
+
+  it('rolls back the policy write when its audit event cannot be committed', async () => {
+    const cookie = await authenticatedAdministratorCookie();
+    await workerEnv.DB.prepare(
+      `CREATE TRIGGER reject_password_policy_audit BEFORE INSERT ON identity_event
+       WHEN NEW.type = 'admin-password-policy-updated'
+       BEGIN SELECT RAISE(ABORT, 'blocked audit'); END`,
+    ).run();
+    const before = await get('/v1/admin/settings/password-policy', { cookie });
+    const failed = await savePasswordPolicy(
+      { ...TEST_PASSWORD_POLICY, minLength: TEST_PASSWORD_POLICY.minLength + 1 },
+      cookie,
+      before.headers.get('etag') ?? '',
+    );
+    expect(failed.status).toBe(500);
+    const after = await get('/v1/admin/settings/password-policy', { cookie });
+    expect(after.headers.get('etag')).toBe(before.headers.get('etag'));
+    expect(await after.json()).toEqual(await before.clone().json());
   });
 });

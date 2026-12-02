@@ -183,6 +183,13 @@
       "when": 1796151947137,
       "tag": "0025_fluffy_micromax",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1796231760715,
+      "tag": "0026_unique_arachne",
+      "breakpoints": true
     }
   ]
 }

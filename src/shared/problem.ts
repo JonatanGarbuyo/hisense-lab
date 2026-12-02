@@ -52,7 +52,8 @@ export type ProblemCode =
   | 'email-conflict'
   | 'email-change-not-found'
   | 'active-deletion-request'
-  | 'deletion-request-not-found';
+  | 'deletion-request-not-found'
+  | 'password-policy-invalid';
 
 export interface CreateProblemInput<TCode extends string = ProblemCode> {
   status: number;

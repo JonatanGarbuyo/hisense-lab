@@ -38,6 +38,8 @@ describe('generated OpenAPI artifact', () => {
       'DELETE /v1/admin/administrator-invitations/{invitationId}',
       'GET /v1/admin/me',
       'GET /v1/admin/settings/password-policy',
+      'GET /v1/admin/settings/password-policy/history',
+      'PUT /v1/admin/settings/password-policy',
       'POST /v1/admin/auth/login',
       'POST /v1/admin/auth/sign-out',
       'POST /v1/admin/auth/verify-email',

@@ -177,6 +177,9 @@
               "minDigits",
               "minSymbols"
             ]
+          },
+          "fieldErrors": {
+            "$ref": "#/components/schemas/AdminPasswordPolicyFieldErrors"
           }
         },
         "required": [
@@ -185,6 +188,30 @@
           "status",
           "code"
         ]
+      },
+      "AdminPasswordPolicyFieldErrors": {
+        "type": "object",
+        "properties": {
+          "minLength": {
+            "type": "string"
+          },
+          "maxLength": {
+            "type": "string"
+          },
+          "minUppercase": {
+            "type": "string"
+          },
+          "minLowercase": {
+            "type": "string"
+          },
+          "minDigits": {
+            "type": "string"
+          },
+          "minSymbols": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "PublicAdministratorInvitationInspectRequest": {
         "type": "object",
@@ -936,12 +963,143 @@
               "deployment",
               "database"
             ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
           "policy",
-          "source"
+          "source",
+          "revision"
         ]
+      },
+      "AdminPasswordPolicySaveResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AdminEffectivePasswordPolicy"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "changed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "changed"
+            ]
+          }
+        ]
+      },
+      "AdminPasswordPolicyEditRequest": {
+        "type": "object",
+        "properties": {
+          "minLength": {
+            "type": "integer",
+            "minimum": 8,
+            "maximum": 128
+          },
+          "maxLength": {
+            "type": "integer",
+            "minimum": 8,
+            "maximum": 128
+          },
+          "minUppercase": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128
+          },
+          "minLowercase": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128
+          },
+          "minDigits": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128
+          },
+          "minSymbols": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128
+          }
+        },
+        "required": [
+          "minLength",
+          "maxLength",
+          "minUppercase",
+          "minLowercase",
+          "minDigits",
+          "minSymbols"
+        ],
+        "additionalProperties": false
+      },
+      "AdminPasswordPolicyHistory": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminPasswordPolicyHistoryEntry"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "AdminPasswordPolicyHistoryEntry": {
+        "type": "object",
+        "properties": {
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "email": {
+                "type": "string",
+                "format": "email"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "email"
+            ]
+          },
+          "changedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "previousPolicy": {
+            "$ref": "#/components/schemas/PasswordPolicy"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/PasswordPolicy"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "actor",
+          "changedAt",
+          "previousPolicy",
+          "policy",
+          "revision"
+        ],
+        "additionalProperties": false
       },
       "AdminMe": {
         "type": "object",
@@ -4252,6 +4410,14 @@
         "responses": {
           "200": {
             "description": "The effective password policy and its source.",
+            "headers": {
+              "ETag": {
+                "description": "The current password policy revision for If-Match updates.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4262,6 +4428,97 @@
           },
           "default": {
             "description": "Authorization or configuration failure as RFC 9457 Problem Details.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "saveAdminPasswordPolicy",
+        "summary": "Save the complete password policy",
+        "description": "Saves all six password creation rules with an If-Match revision. The current effective policy and its audit event commit atomically.",
+        "tags": [
+          "admin"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "required": false,
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminPasswordPolicyEditRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The effective saved policy and its new revision.",
+            "headers": {
+              "ETag": {
+                "description": "The resulting password policy revision.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPasswordPolicySaveResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Validation, authorization, precondition, or persistence failure.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/settings/password-policy/history": {
+      "get": {
+        "operationId": "listAdminPasswordPolicyHistory",
+        "summary": "Read password policy change history",
+        "description": "Returns private, read-only policy changes with the Administrator actor and time.",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "The audit history of explicitly saved policies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPasswordPolicyHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Authorization or persistence failure.",
             "content": {
               "application/problem+json": {
                 "schema": {

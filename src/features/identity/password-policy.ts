@@ -14,6 +14,7 @@ export type { PasswordPolicyRule };
 export interface EffectivePasswordPolicy {
   readonly policy: PasswordPolicy;
   readonly source: 'deployment' | 'database';
+  readonly revision: number;
 }
 
 export const PasswordPolicyRuleSchema = z.enum(PASSWORD_POLICY_RULE_NAMES);
@@ -66,9 +67,13 @@ export async function readEffectivePasswordPolicy(
   deploymentPolicy: PasswordPolicy,
 ): Promise<EffectivePasswordPolicy> {
   const row = await db
-    .prepare('SELECT policy_json FROM password_policy_override WHERE id = 1')
-    .first<{ policy_json: string }>();
-  if (row === null) return { policy: deploymentPolicy, source: 'deployment' };
+    .prepare('SELECT policy_json, revision FROM password_policy_override WHERE id = 1')
+    .first<{ policy_json: string; revision: number }>();
+  if (row === null) return { policy: deploymentPolicy, source: 'deployment', revision: 0 };
   const policy: unknown = JSON.parse(row.policy_json);
-  return { policy: PasswordPolicySchema.parse(policy), source: 'database' };
+  return {
+    policy: PasswordPolicySchema.parse(policy),
+    source: 'database',
+    revision: row.revision,
+  };
 }

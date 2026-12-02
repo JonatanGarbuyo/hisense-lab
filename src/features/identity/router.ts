@@ -101,6 +101,10 @@ import { resolveAuthSecret } from './secret.js';
 import { createPasswordPolicyProblemDetails } from './problem.js';
 import { readEffectivePasswordPolicy } from './password-policy.js';
 import {
+  readAdminPasswordPolicyHistory,
+  saveAdminPasswordPolicy,
+} from './admin-password-policy.js';
+import {
   adminBootstrapRoute,
   adminAdministratorsRoute,
   adminAdministratorDetailRoute,
@@ -124,6 +128,8 @@ import {
   deleteAccountPhotoRoute,
   adminMeRoute,
   adminEffectivePasswordPolicyRoute,
+  adminSavePasswordPolicyRoute,
+  adminPasswordPolicyHistoryRoute,
   adminRequestPasswordResetRoute,
   adminRequestVerificationRoute,
   adminResetPasswordRoute,
@@ -568,7 +574,61 @@ function forwardSessionCookies(c: IdentityContext, cookies: readonly string[]): 
 // outcomes onto the contracts; this router adapts those outcomes to HTTP
 // without exposing Better Auth, session-token or D1 row types.
 export function createIdentityRouter(options: IdentityRouterOptions = {}) {
-  const router = new OpenAPIHono<{ Bindings: Env; Variables: { requestId: string } }>();
+  const router = new OpenAPIHono<{ Bindings: Env; Variables: { requestId: string } }>({
+    defaultHook: (result, c) => {
+      if (result.success) return undefined;
+      const path = new URL(c.req.url).pathname;
+      const policyEdit = c.req.method === 'PUT' && path === '/v1/admin/settings/password-policy';
+      if (policyEdit) {
+        const fieldErrors: Record<string, string> = {};
+        for (const issue of result.error.issues) {
+          const field = issue.path[0];
+          if (
+            typeof field === 'string' &&
+            [
+              'minLength',
+              'maxLength',
+              'minUppercase',
+              'minLowercase',
+              'minDigits',
+              'minSymbols',
+            ].includes(field) &&
+            fieldErrors[field] === undefined
+          ) {
+            fieldErrors[field] = issue.message;
+          }
+        }
+        return c.json(
+          {
+            ...createProblem({
+              status: 400,
+              code: 'password-policy-invalid',
+              title: 'Invalid password policy',
+              detail: 'Correct the highlighted password policy fields.',
+              instance: path,
+            }),
+            fieldErrors,
+          },
+          400,
+          { 'Content-Type': PROBLEM_JSON, 'Cache-Control': 'private, no-store' },
+        );
+      }
+      return c.json(
+        createProblem({
+          status: 400,
+          code: 'bad-request',
+          title: 'Bad Request',
+          detail: 'The request did not match the public contract.',
+          instance: path,
+        }),
+        400,
+        {
+          'Content-Type': PROBLEM_JSON,
+          'Cache-Control': path.startsWith('/v1/admin/') ? 'private, no-store' : 'no-store',
+        },
+      );
+    },
+  });
   const override = options.authMailer;
 
   router.openapi(publicAdministratorInvitationInspectRoute, async (c) => {
@@ -1325,7 +1385,96 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
         c.env.DB,
         runtime.authPolicy.passwordPolicy,
       );
-      return c.json(effective, 200, { 'Cache-Control': 'private, no-store' });
+      return c.json(effective, 200, {
+        'Cache-Control': 'private, no-store',
+        ETag: `"${String(effective.revision)}"`,
+      });
+    } catch {
+      return problem(
+        c,
+        503,
+        'service-unavailable',
+        'Service Unavailable',
+        undefined,
+        'private, no-store',
+      );
+    }
+  });
+
+  router.openapi(adminSavePasswordPolicyRoute, async (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    const runtime = requestIdentityRuntime(c, override);
+    const rejected = guardCookieMutation(c, runtime, 'private, no-store');
+    if (rejected !== null) return rejected;
+    const session = await runtime.resolveAdministratorSessionContext(
+      c.req.raw.headers,
+      c.get('requestId'),
+    );
+    if (session === null) return administratorSessionProblem(c);
+    const reader = createAdminUserReader({
+      auth: runtime.administration(),
+      db: c.env.DB,
+      userId: session.administrator.id,
+      headers: c.req.raw.headers,
+      emailPasswordEnabled: runtime.authPolicy.emailPasswordEnabled,
+      requireEmailVerification: runtime.authPolicy.requireEmailVerification,
+      socialProviders: runtime.authPolicy.socialProviders,
+    });
+    const access = await reader.current();
+    if (access.kind === 'forbidden')
+      return problem(c, 403, 'forbidden', 'Forbidden', 'Administrator access is required.');
+    if (access.kind === 'administrator-disabled')
+      return problem(c, 403, 'administrator-disabled', 'Administrator disabled');
+
+    const actor = await c.env.DB.prepare('SELECT id, name, email FROM admin_user WHERE id = ?')
+      .bind(session.administrator.id)
+      .first<{ id: string; name: string; email: string }>();
+    if (actor === null) return problem(c, 403, 'administrator-disabled', 'Administrator disabled');
+    const outcome = await saveAdminPasswordPolicy({
+      db: c.env.DB,
+      deploymentPolicy: runtime.authPolicy.passwordPolicy,
+      administrator: actor,
+      policy: c.req.valid('json'),
+      ifMatch: c.req.header('if-match'),
+      requestId: c.get('requestId'),
+    });
+    if (outcome.kind === 'precondition-required')
+      return problem(c, 428, 'precondition-required', 'If-Match required');
+    if (outcome.kind === 'bad-request') return problem(c, 400, 'bad-request', 'Malformed If-Match');
+    if (outcome.kind === 'stale-revision')
+      return problem(c, 412, 'stale-revision', 'Password policy revision is stale');
+    if (outcome.kind === 'internal-error')
+      return problem(c, 500, 'internal-error', 'Internal Server Error');
+    c.header('ETag', `"${String(outcome.value.revision)}"`);
+    return c.json(outcome.value, 200);
+  });
+
+  router.openapi(adminPasswordPolicyHistoryRoute, async (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    const runtime = requestIdentityRuntime(c, override);
+    const session = await runtime.resolveAdministratorSessionContext(
+      c.req.raw.headers,
+      c.get('requestId'),
+    );
+    if (session === null) return administratorSessionProblem(c);
+    const reader = createAdminUserReader({
+      auth: runtime.administration(),
+      db: c.env.DB,
+      userId: session.administrator.id,
+      headers: c.req.raw.headers,
+      emailPasswordEnabled: runtime.authPolicy.emailPasswordEnabled,
+      requireEmailVerification: runtime.authPolicy.requireEmailVerification,
+      socialProviders: runtime.authPolicy.socialProviders,
+    });
+    const access = await reader.current();
+    if (access.kind === 'forbidden')
+      return problem(c, 403, 'forbidden', 'Forbidden', 'Administrator access is required.');
+    if (access.kind === 'administrator-disabled')
+      return problem(c, 403, 'administrator-disabled', 'Administrator disabled');
+    try {
+      return c.json(await readAdminPasswordPolicyHistory(c.env.DB), 200, {
+        'Cache-Control': 'private, no-store',
+      });
     } catch {
       return problem(
         c,
