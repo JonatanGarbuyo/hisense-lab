@@ -1101,6 +1101,44 @@
         ],
         "additionalProperties": false
       },
+      "AdminPasswordPolicyResetPreview": {
+        "type": "object",
+        "properties": {
+          "deploymentPolicy": {
+            "$ref": "#/components/schemas/PasswordPolicy"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "deploymentPolicy",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "AdminPasswordPolicyResetResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AdminEffectivePasswordPolicy"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "changed": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            },
+            "required": [
+              "changed"
+            ]
+          }
+        ]
+      },
       "AdminMe": {
         "type": "object",
         "properties": {
@@ -4519,6 +4557,98 @@
           },
           "default": {
             "description": "Authorization or persistence failure.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/settings/password-policy/reset-preview": {
+      "get": {
+        "operationId": "getAdminPasswordPolicyResetPreview",
+        "summary": "Preview the deployment password policy before reset",
+        "description": "Returns the exact deployment policy that would become effective, and an ETag covering its values and the current override revision.",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "The deployment policy and override revision to be confirmed.",
+            "headers": {
+              "ETag": {
+                "description": "A precondition binding the override revision and all six deployment values.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPasswordPolicyResetPreview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Authorization, override, or configuration failure.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/settings/password-policy/override": {
+      "delete": {
+        "operationId": "resetAdminPasswordPolicy",
+        "summary": "Remove the saved password policy override",
+        "description": "Removes the active override only when If-Match still matches the current override revision and all deployment values shown in the reset preview.",
+        "tags": [
+          "admin"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "required": false,
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The deployment policy is effective and the reset is audited.",
+            "headers": {
+              "ETag": {
+                "description": "The next monotonic password policy revision.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminPasswordPolicyResetResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Authorization, precondition, or persistence failure.",
             "content": {
               "application/problem+json": {
                 "schema": {

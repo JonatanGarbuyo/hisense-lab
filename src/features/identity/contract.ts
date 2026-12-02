@@ -82,6 +82,18 @@ export const AdminPasswordPolicySaveResultSchema = AdminEffectivePasswordPolicyS
   changed: z.boolean(),
 }).openapi('AdminPasswordPolicySaveResult');
 
+export const AdminPasswordPolicyResetPreviewSchema = z
+  .object({
+    deploymentPolicy: PasswordPolicySchema,
+    revision: z.number().int().min(1),
+  })
+  .strict()
+  .openapi('AdminPasswordPolicyResetPreview');
+
+export const AdminPasswordPolicyResetResultSchema = AdminEffectivePasswordPolicySchema.extend({
+  changed: z.literal(true),
+}).openapi('AdminPasswordPolicyResetResult');
+
 export const AdminPasswordPolicyHistoryEntrySchema = z
   .object({
     actor: z.object({
@@ -1279,6 +1291,8 @@ export type AuthConfig = z.infer<typeof AuthConfigSchema>;
 export type AdminEffectivePasswordPolicy = z.infer<typeof AdminEffectivePasswordPolicySchema>;
 export type AdminPasswordPolicyEditRequest = z.infer<typeof AdminPasswordPolicyEditRequestSchema>;
 export type AdminPasswordPolicySaveResult = z.infer<typeof AdminPasswordPolicySaveResultSchema>;
+export type AdminPasswordPolicyResetPreview = z.infer<typeof AdminPasswordPolicyResetPreviewSchema>;
+export type AdminPasswordPolicyResetResult = z.infer<typeof AdminPasswordPolicyResetResultSchema>;
 export type AdminPasswordPolicyHistory = z.infer<typeof AdminPasswordPolicyHistorySchema>;
 export type ConsumerJsonWebKey = z.infer<typeof ConsumerJsonWebKeySchema>;
 export type ConsumerJwksResponse = z.infer<typeof ConsumerJwksResponseSchema>;

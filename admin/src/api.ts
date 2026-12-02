@@ -4,6 +4,8 @@ import {
   AdminPasswordPolicyEditRequestSchema,
   AdminPasswordPolicySaveResultSchema,
   AdminPasswordPolicyHistorySchema,
+  AdminPasswordPolicyResetPreviewSchema,
+  AdminPasswordPolicyResetResultSchema,
   AdminPasswordPolicyFieldErrorsSchema,
   AdminAdministratorInvitationCreateSchema,
   AdminAdministratorInvitationListSchema,
@@ -91,6 +93,8 @@ import {
   type AdminPasswordPolicyEditRequest,
   type AdminPasswordPolicySaveResult,
   type AdminPasswordPolicyHistory,
+  type AdminPasswordPolicyResetPreview,
+  type AdminPasswordPolicyResetResult,
   type AdminPasswordPolicyFieldErrors,
   type PublicAdministratorInvitationAcceptRequest,
   type PublicAdministratorInvitationInspect,
@@ -130,13 +134,13 @@ export class ApiError extends Error {
   }
 }
 
-async function request(
+async function requestDetailed(
   path: string,
   body?: unknown,
   signal?: AbortSignal,
   method?: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
   extraHeaders?: Record<string, string>,
-): Promise<unknown> {
+): Promise<{ readonly payload: unknown; readonly response: Response }> {
   let response: Response;
   try {
     response = await fetch(path, {
@@ -174,7 +178,17 @@ async function request(
     if (Number.isFinite(retryAfter) && retryAfter > 0) error.retryAfterSeconds = retryAfter;
     throw error;
   }
-  return payload;
+  return { payload, response };
+}
+
+async function request(
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+  method?: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+  extraHeaders?: Record<string, string>,
+): Promise<unknown> {
+  return (await requestDetailed(path, body, signal, method, extraHeaders)).payload;
 }
 
 export async function adminForceReaderEmailVerification(
@@ -434,6 +448,32 @@ export async function adminPasswordPolicyHistory(
 ): Promise<AdminPasswordPolicyHistory> {
   const parsed = AdminPasswordPolicyHistorySchema.safeParse(
     await request('/v1/admin/settings/password-policy/history', undefined, signal),
+  );
+  if (!parsed.success) throw new ApiError(502);
+  return parsed.data;
+}
+
+export async function adminPasswordPolicyResetPreview(
+  signal?: AbortSignal,
+): Promise<AdminPasswordPolicyResetPreview & { readonly etag: string }> {
+  const response = await requestDetailed(
+    '/v1/admin/settings/password-policy/reset-preview',
+    undefined,
+    signal,
+  );
+  const parsed = AdminPasswordPolicyResetPreviewSchema.safeParse(response.payload);
+  const etag = response.response.headers.get('etag');
+  if (!parsed.success || etag === null) throw new ApiError(502);
+  return { ...parsed.data, etag };
+}
+
+export async function resetAdminPasswordPolicy(
+  etag: string,
+): Promise<AdminPasswordPolicyResetResult> {
+  const parsed = AdminPasswordPolicyResetResultSchema.safeParse(
+    await request('/v1/admin/settings/password-policy/override', undefined, undefined, 'DELETE', {
+      'if-match': etag,
+    }),
   );
   if (!parsed.success) throw new ApiError(502);
   return parsed.data;

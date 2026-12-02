@@ -67,13 +67,32 @@ export async function readEffectivePasswordPolicy(
   deploymentPolicy: PasswordPolicy,
 ): Promise<EffectivePasswordPolicy> {
   const row = await db
-    .prepare('SELECT policy_json, revision FROM password_policy_override WHERE id = 1')
-    .first<{ policy_json: string; revision: number }>();
-  if (row === null) return { policy: deploymentPolicy, source: 'deployment', revision: 0 };
+    .prepare(
+      `SELECT password_policy_override.policy_json AS policy_json,
+              password_policy_override.revision AS override_revision,
+              password_policy_generation.revision AS generation_revision
+       FROM (SELECT 1 AS id)
+       LEFT JOIN password_policy_override ON password_policy_override.id = 1
+       LEFT JOIN password_policy_generation ON password_policy_generation.id = 1`,
+    )
+    .first<{
+      policy_json: string | null;
+      override_revision: number | null;
+      generation_revision: number | null;
+    }>();
+  if (row === null) throw new Error('Password policy state could not be read.');
+  const revision = row.generation_revision ?? row.override_revision ?? 0;
+  if (row.policy_json === null) {
+    return {
+      policy: deploymentPolicy,
+      source: 'deployment',
+      revision,
+    };
+  }
   const policy: unknown = JSON.parse(row.policy_json);
   return {
     policy: PasswordPolicySchema.parse(policy),
     source: 'database',
-    revision: row.revision,
+    revision,
   };
 }

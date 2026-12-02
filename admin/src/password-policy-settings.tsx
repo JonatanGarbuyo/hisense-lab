@@ -4,11 +4,14 @@ import {
   AdminPasswordPolicyEditRequestSchema,
   type AdminPasswordPolicyEditRequest,
   type AdminPasswordPolicyFieldErrors,
+  type AdminPasswordPolicyResetPreview,
 } from './generated/contracts.js';
 import {
   ApiError,
   adminEffectivePasswordPolicy,
   adminPasswordPolicyHistory,
+  adminPasswordPolicyResetPreview,
+  resetAdminPasswordPolicy,
   saveAdminPasswordPolicy,
 } from './api.js';
 import { Alert, AlertDescription, AlertTitle } from './kit/components/ui/alert.js';
@@ -16,6 +19,14 @@ import { Button } from './kit/components/ui/button.js';
 import { Card, CardContent, CardHeader, CardTitle } from './kit/components/ui/card.js';
 import { Input } from './kit/components/ui/input.js';
 import { Label } from './kit/components/ui/label.js';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from './kit/components/ui/dialog.js';
 
 const fields = [
   { key: 'minLength', label: 'Longitud mínima', group: 'length' },
@@ -119,6 +130,14 @@ export function PasswordPolicySettings() {
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetPreview, setResetPreview] = useState<
+    (AdminPasswordPolicyResetPreview & { readonly etag: string }) | null
+  >(null);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (query.data !== undefined && draft === null) {
@@ -161,6 +180,52 @@ export function PasswordPolicySettings() {
       }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openResetConfirmation = async () => {
+    setResetLoading(true);
+    setResetPreview(null);
+    setResetError(null);
+    setResetNotice(null);
+    try {
+      setResetPreview(await adminPasswordPolicyResetPreview());
+      setResetOpen(true);
+    } catch {
+      setResetNotice(
+        'No pudimos verificar las reglas del despliegue. Recarga la política e inténtalo de nuevo.',
+      );
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
+  const reset = async () => {
+    if (resetPreview === null || resetting) return;
+    setResetting(true);
+    setResetError(null);
+    try {
+      const result = await resetAdminPasswordPolicy(resetPreview.etag);
+      setDraft({ ...result.policy });
+      setBaseRevision(result.revision);
+      setConflict(false);
+      setResetOpen(false);
+      setResetPreview(null);
+      setResetNotice('La política volvió a los valores del despliegue.');
+      await Promise.all([query.refetch(), historyQuery.refetch()]);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'stale-revision') {
+        setResetOpen(false);
+        setResetPreview(null);
+        setResetNotice(
+          'La política o los valores del despliegue cambiaron. La versión vigente se recargó; vuelve a revisar y confirmar el restablecimiento.',
+        );
+        await Promise.all([query.refetch(), historyQuery.refetch()]);
+      } else {
+        setResetError('No pudimos restablecer la política. No se aplicaron cambios.');
+      }
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -249,6 +314,13 @@ export function PasswordPolicySettings() {
             </Alert>
           )}
 
+          {resetNotice !== null && (
+            <Alert role="status">
+              <AlertTitle>Política de contraseñas</AlertTitle>
+              <AlertDescription>{resetNotice}</AlertDescription>
+            </Alert>
+          )}
+
           <Card>
             <CardHeader>
               <CardTitle>Editar política</CardTitle>
@@ -283,6 +355,18 @@ export function PasswordPolicySettings() {
                   >
                     {saving ? 'Guardando…' : 'Guardar cambios'}
                   </Button>
+                  {query.data.source === 'database' && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={saving || resetting || resetLoading}
+                      onClick={() => void openResetConfirmation()}
+                    >
+                      {resetLoading
+                        ? 'Consultando valores del despliegue…'
+                        : 'Volver a los valores del despliegue'}
+                    </Button>
+                  )}
                 </>
               )}
             </CardContent>
@@ -337,6 +421,54 @@ export function PasswordPolicySettings() {
           </Card>
         </>
       )}
+      <Dialog
+        open={resetOpen}
+        onOpenChange={(open) => {
+          if (resetting) return;
+          setResetOpen(open);
+          if (!open) {
+            setResetPreview(null);
+            setResetError(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Volver a los valores del despliegue</DialogTitle>
+            <DialogDescription>
+              Al confirmar, se quitará la política guardada y se activarán exactamente estas reglas:
+            </DialogDescription>
+          </DialogHeader>
+          {resetLoading && <p role="status">Consultando valores del despliegue…</p>}
+          {resetPreview !== null && <PolicyValues policy={resetPreview.deploymentPolicy} />}
+          {resetError !== null && (
+            <Alert role="alert" variant="destructive">
+              <AlertTitle>No se pudo completar el restablecimiento</AlertTitle>
+              <AlertDescription>{resetError}</AlertDescription>
+            </Alert>
+          )}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={resetting}
+              onClick={() => {
+                setResetOpen(false);
+              }}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={resetPreview === null || resetLoading || resetting}
+              onClick={() => void reset()}
+            >
+              {resetting ? 'Restableciendo…' : 'Confirmar restablecimiento'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </main>
   );
 }

@@ -95,6 +95,49 @@ async function savePasswordPolicy(
   );
 }
 
+async function resetPasswordPolicy(
+  cookie: string,
+  ifMatch: string | undefined,
+  overrides: Partial<Env> = {},
+  origin = 'http://localhost',
+): Promise<Response> {
+  return app.request(
+    '/v1/admin/settings/password-policy/override',
+    {
+      method: 'DELETE',
+      headers: {
+        cookie,
+        origin,
+        ...(ifMatch === undefined ? {} : { 'if-match': ifMatch }),
+      },
+    },
+    testEnv(overrides),
+  );
+}
+
+const inheritedPolicyOutsideEditorRange = {
+  minLength: 4,
+  maxLength: 5,
+  minUppercase: 2,
+  minLowercase: 1,
+  minDigits: 1,
+  minSymbols: 1,
+};
+
+const inheritedPolicyEnvironment = {
+  AUTH_PASSWORD_MIN_LENGTH: '4',
+  AUTH_PASSWORD_MAX_LENGTH: '5',
+  AUTH_PASSWORD_MIN_UPPERCASE: '2',
+  AUTH_PASSWORD_MIN_LOWERCASE: '1',
+  AUTH_PASSWORD_MIN_DIGITS: '1',
+  AUTH_PASSWORD_MIN_SYMBOLS: '1',
+};
+
+const changedInheritedPolicyEnvironment = {
+  ...inheritedPolicyEnvironment,
+  AUTH_PASSWORD_MIN_LENGTH: '5',
+};
+
 function sessionCookieFrom(res: Response): string | null {
   const setCookie = res.headers.get('set-cookie');
   if (setCookie === null) {
@@ -209,8 +252,11 @@ beforeEach(async () => {
     db.prepare('DELETE FROM "email_verification_token"'),
     db.prepare('DELETE FROM "admin_bootstrap_attempt"'),
     db.prepare('DELETE FROM "admin_bootstrap_guard"'),
-    db.prepare("DELETE FROM identity_event WHERE type = 'admin-password-policy-updated'"),
+    db.prepare(
+      "DELETE FROM identity_event WHERE type IN ('admin-password-policy-updated', 'admin-password-policy-reset')",
+    ),
     db.prepare('DELETE FROM password_policy_override'),
+    db.prepare('DELETE FROM password_policy_generation'),
     db.prepare('DELETE FROM "user"'),
   ]);
   mailer.clear();
@@ -1250,6 +1296,183 @@ describe('POST /v1/admin/auth/bootstrap', () => {
       "SELECT COUNT(*) AS total FROM identity_event WHERE type = 'admin-password-policy-updated'",
     ).first<{ total: number }>();
     expect(historyCount?.total).toBe(1);
+  });
+
+  it('previews and conditionally resets to the exact deployment policy without reusing revisions', async () => {
+    const cookie = await authenticatedAdministratorCookie();
+    expect((await get('/v1/admin/settings/password-policy/reset-preview')).status).toBe(401);
+    expect((await get('/v1/admin/settings/password-policy/reset-preview', { cookie })).status).toBe(
+      404,
+    );
+
+    const saved = await savePasswordPolicy(TEST_PASSWORD_POLICY, cookie, '"0"');
+    expect(saved.status).toBe(200);
+    const preview = await get('/v1/admin/settings/password-policy/reset-preview', {
+      cookie,
+      overrides: inheritedPolicyEnvironment,
+    });
+    expect(preview.status).toBe(200);
+    const resetTag = preview.headers.get('etag');
+    expect(resetTag).toMatch(/^"reset-/);
+    expect(await preview.json()).toEqual({
+      deploymentPolicy: inheritedPolicyOutsideEditorRange,
+      revision: 1,
+    });
+
+    const missingPrecondition = await resetPasswordPolicy(cookie, undefined);
+    expect(missingPrecondition.status).toBe(428);
+    const crossOrigin = await resetPasswordPolicy(
+      cookie,
+      resetTag ?? '',
+      inheritedPolicyEnvironment,
+      'https://untrusted.example',
+    );
+    expect(crossOrigin.status).toBe(403);
+
+    const changedDeployment = await resetPasswordPolicy(
+      cookie,
+      resetTag ?? '',
+      changedInheritedPolicyEnvironment,
+    );
+    expect(changedDeployment.status).toBe(412);
+    expect(await (await get('/v1/auth/config')).json()).toMatchObject({
+      passwordPolicy: TEST_PASSWORD_POLICY,
+    });
+
+    const [firstReset, concurrentReset] = await Promise.all([
+      resetPasswordPolicy(cookie, resetTag ?? '', inheritedPolicyEnvironment),
+      resetPasswordPolicy(cookie, resetTag ?? '', inheritedPolicyEnvironment),
+    ]);
+    expect([firstReset.status, concurrentReset.status].sort()).toEqual([200, 412]);
+    const resetResponse = firstReset.status === 200 ? firstReset : concurrentReset;
+    const resetResult: unknown = await resetResponse.json();
+    expect(resetResult).toMatchObject({
+      policy: inheritedPolicyOutsideEditorRange,
+      source: 'deployment',
+      revision: 2,
+      changed: true,
+    });
+    expect(resetResponse.headers.get('etag')).toBe('"2"');
+    expect(
+      await (await get('/v1/auth/config', { overrides: inheritedPolicyEnvironment })).json(),
+    ).toMatchObject({
+      passwordPolicy: inheritedPolicyOutsideEditorRange,
+    });
+    expect((await get('/v1/admin/me', { cookie })).status).toBe(200);
+
+    const invalidCreation = await app.request(
+      '/v1/auth/register',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Policy Reset Reader',
+          email: 'policy-reset-invalid@example.com',
+          password: 'Abc1!',
+        }),
+      },
+      testEnv(inheritedPolicyEnvironment),
+    );
+    expect(invalidCreation.status).toBe(400);
+    expect(await invalidCreation.json()).toMatchObject({ code: 'password-policy-violation' });
+    const validCreation = await app.request(
+      '/v1/auth/register',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Policy Reset Reader',
+          email: 'policy-reset-valid@example.com',
+          password: 'ABc1!',
+        }),
+      },
+      testEnv(inheritedPolicyEnvironment),
+    );
+    expect(validCreation.status).toBe(201);
+
+    const history = await get('/v1/admin/settings/password-policy/history', { cookie });
+    expect(history.status).toBe(200);
+    const historyBody: unknown = await history.json();
+    expect(historyBody).toMatchObject({
+      items: [
+        {
+          revision: 2,
+          previousPolicy: TEST_PASSWORD_POLICY,
+          policy: inheritedPolicyOutsideEditorRange,
+          actor: { name: adminInput.name, email: adminInput.email },
+        },
+        {
+          revision: 1,
+          previousPolicy: {
+            minLength: 8,
+            maxLength: 128,
+            minUppercase: 1,
+            minLowercase: 1,
+            minDigits: 1,
+            minSymbols: 0,
+          },
+          policy: TEST_PASSWORD_POLICY,
+        },
+      ],
+    });
+    const resetEventCount = await workerEnv.DB.prepare(
+      "SELECT COUNT(*) AS total FROM identity_event WHERE type = 'admin-password-policy-reset'",
+    ).first<{ total: number }>();
+    expect(resetEventCount?.total).toBe(1);
+    expect(JSON.stringify(historyBody)).not.toContain(adminInput.password);
+
+    const oldRevisionWrite = await savePasswordPolicy(
+      { ...TEST_PASSWORD_POLICY, minLength: 9 },
+      cookie,
+      '"1"',
+    );
+    expect(oldRevisionWrite.status).toBe(412);
+    const freshRevisionWrite = await savePasswordPolicy(
+      { ...TEST_PASSWORD_POLICY, minLength: 9 },
+      cookie,
+      '"2"',
+    );
+    expect(freshRevisionWrite.status).toBe(200);
+    expect(freshRevisionWrite.headers.get('etag')).toBe('"3"');
+    expect(
+      (await resetPasswordPolicy(cookie, resetTag ?? '', inheritedPolicyEnvironment)).status,
+    ).toBe(412);
+  });
+
+  it('rolls back policy reset when its audit event cannot be committed', async () => {
+    const cookie = await authenticatedAdministratorCookie();
+    const saved = await savePasswordPolicy(TEST_PASSWORD_POLICY, cookie, '"0"');
+    expect(saved.status).toBe(200);
+    await workerEnv.DB.prepare(
+      `CREATE TRIGGER reject_password_policy_reset_audit BEFORE INSERT ON identity_event
+       WHEN NEW.type = 'admin-password-policy-reset'
+       BEGIN SELECT RAISE(ABORT, 'blocked reset audit'); END`,
+    ).run();
+    try {
+      const preview = await get('/v1/admin/settings/password-policy/reset-preview', {
+        cookie,
+        overrides: inheritedPolicyEnvironment,
+      });
+      expect(preview.status).toBe(200);
+      const failedReset = await resetPasswordPolicy(
+        cookie,
+        preview.headers.get('etag') ?? '',
+        inheritedPolicyEnvironment,
+      );
+      expect(failedReset.status).toBe(500);
+      const stillOverridden = await get('/v1/admin/settings/password-policy', { cookie });
+      expect(stillOverridden.headers.get('etag')).toBe('"1"');
+      expect(await stillOverridden.json()).toMatchObject({
+        policy: TEST_PASSWORD_POLICY,
+        source: 'database',
+      });
+      const retainedHistory = await get('/v1/admin/settings/password-policy/history', { cookie });
+      expect(await retainedHistory.json()).toMatchObject({
+        items: [{ revision: 1, policy: TEST_PASSWORD_POLICY }],
+      });
+    } finally {
+      await workerEnv.DB.prepare('DROP TRIGGER IF EXISTS reject_password_policy_reset_audit').run();
+    }
   });
 
   it('rolls back the policy write when its audit event cannot be committed', async () => {
