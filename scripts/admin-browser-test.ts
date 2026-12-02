@@ -1151,8 +1151,29 @@ export async function runAdminBrowserTest(): Promise<void> {
     await minimumLength.fill('11');
     await page.getByRole('button', { name: 'Guardar cambios', exact: true }).click();
     await page.getByText('La política cambió mientras la editabas', { exact: true }).waitFor();
-    assert((await minimumLength.inputValue()) === '11', 'conflict preserves the unsaved draft');
     const conflictAlert = page.getByRole('alert');
+    await conflictAlert.waitFor({ state: 'visible' });
+    await page.waitForFunction<boolean>(
+      `(expected) => {
+        const alert = [...document.querySelectorAll('[role="alert"]')].find((candidate) =>
+          candidate.textContent?.includes(expected.title),
+        );
+        const values = alert?.querySelectorAll('dd');
+        return (
+          alert?.textContent?.includes(expected.currentLabel) === true &&
+          values?.[0]?.textContent?.trim() === expected.minimumLength &&
+          alert.textContent.includes(expected.revision)
+        );
+      }`,
+      {
+        title: 'La política cambió mientras la editabas',
+        currentLabel: 'Versión vigente',
+        minimumLength: '12',
+        revision: 'Revisión 2',
+      },
+      { timeout: 15_000 },
+    );
+    assert((await minimumLength.inputValue()) === '11', 'conflict preserves the unsaved draft');
     assert(
       (await conflictAlert.getByText('Versión vigente', { exact: true }).count()) === 1 &&
         (await conflictAlert.locator('dd').first().textContent()) === '12' &&
