@@ -7,6 +7,7 @@ describe('Consumer Identity supported interface', () => {
       'ConsumerClientError',
       'createConsumerClient',
       'evaluatePassword',
+      'initializeGoogleIdentityLogin',
       'readerStateStorageKey',
     ]);
   });

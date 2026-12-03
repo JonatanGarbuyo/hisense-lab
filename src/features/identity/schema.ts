@@ -290,6 +290,17 @@ export const readerAccessState = sqliteTable('reader_access_state', {
   updatedAt: integer('updated_at').notNull(),
 });
 
+export const readerGoogleLoginAttempt = sqliteTable(
+  'reader_google_login_attempt',
+  {
+    nonceDigest: text('nonce_digest').primaryKey(),
+    browserDigest: text('browser_digest').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+    consumedAt: integer('consumed_at'),
+  },
+  (table) => [index('reader_google_login_attempt_expiry_idx').on(table.expiresAt)],
+);
+
 export const administratorAccessState = sqliteTable('administrator_access_state', {
   userId: text('user_id')
     .primaryKey()

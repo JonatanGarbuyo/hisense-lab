@@ -11,6 +11,7 @@ describe('resolveAuthPolicy', () => {
       emailPasswordEnabled: true,
       requireEmailVerification: true,
       socialProviders: [],
+      googleLogin: { enabled: false },
     });
   });
 
@@ -27,6 +28,7 @@ describe('resolveAuthPolicy', () => {
       emailPasswordEnabled: false,
       requireEmailVerification: false,
       socialProviders: [],
+      googleLogin: { enabled: false },
       emailVerificationTTLSeconds: 7200,
       passwordPolicy: DEFAULT_AUTH_POLICY.passwordPolicy,
     });
@@ -44,6 +46,7 @@ describe('resolveAuthPolicy', () => {
       emailPasswordEnabled: false,
       requireEmailVerification: true,
       socialProviders: [],
+      googleLogin: { enabled: false },
       emailVerificationTTLSeconds: 3600,
       passwordPolicy: DEFAULT_AUTH_POLICY.passwordPolicy,
     });
@@ -67,5 +70,31 @@ describe('resolveAuthPolicy', () => {
     expect(
       resolveAuthPolicy({ AUTH_SOCIAL_PROVIDERS: 'google, facebook' }).socialProviders,
     ).toEqual(['google', 'facebook']);
+  });
+
+  it('keeps Google login disabled without a client ID and requires a configured ID and origin when enabled', () => {
+    expect(resolveAuthPolicy({}).googleLogin).toEqual({ enabled: false });
+    expect(() =>
+      resolveAuthPolicy({
+        AUTH_GOOGLE_ENABLED: 'true',
+        AUTH_CONSUMER_ORIGINS: 'https://consumer.example',
+      }),
+    ).toThrow(/AUTH_GOOGLE_CLIENT_ID/);
+    expect(() =>
+      resolveAuthPolicy({
+        AUTH_GOOGLE_ENABLED: 'true',
+        AUTH_GOOGLE_CLIENT_ID: '1234567890-fixture.apps.googleusercontent.com',
+      }),
+    ).toThrow(/AUTH_CONSUMER_ORIGINS/);
+    expect(
+      resolveAuthPolicy({
+        AUTH_GOOGLE_ENABLED: 'true',
+        AUTH_GOOGLE_CLIENT_ID: '1234567890-fixture.apps.googleusercontent.com',
+        AUTH_CONSUMER_ORIGINS: 'https://consumer.example',
+      }).googleLogin,
+    ).toEqual({
+      enabled: true,
+      clientId: '1234567890-fixture.apps.googleusercontent.com',
+    });
   });
 });

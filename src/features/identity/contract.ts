@@ -36,8 +36,35 @@ export const AuthConfigSchema = z
       })
       .openapi('AuthCapabilities'),
     passwordPolicy: PasswordPolicySchema,
+    googleLogin: z.discriminatedUnion('enabled', [
+      z.object({ enabled: z.literal(false) }).strict(),
+      z.object({ enabled: z.literal(true), clientId: z.string().min(1) }).strict(),
+    ]),
   })
   .openapi('AuthConfig');
+
+export const GoogleLoginNonceSchema = z
+  .object({
+    nonce: z.string().min(32).max(128),
+    expiresInSeconds: z.number().int().min(1).max(300),
+  })
+  .strict()
+  .openapi('GoogleLoginNonce');
+
+export const GoogleLoginNonceRequestSchema = z
+  .object({})
+  .strict()
+  .openapi('GoogleLoginNonceRequest');
+
+export const GoogleLoginRequestSchema = z
+  .object({ credential: z.string().min(1).max(8192) })
+  .strict()
+  .openapi('GoogleLoginRequest');
+
+export const GoogleLoginResultSchema = z
+  .object({ authenticated: z.literal(true) })
+  .strict()
+  .openapi('GoogleLoginResult');
 
 export const AdminEffectivePasswordPolicySchema = z
   .object({
@@ -1289,6 +1316,9 @@ export const ConsumerJwksResponseSchema = z
 export type ReaderStateResponse = z.infer<typeof ReaderStateResponseSchema>;
 export type AuthConfig = z.infer<typeof AuthConfigSchema>;
 export type AdminEffectivePasswordPolicy = z.infer<typeof AdminEffectivePasswordPolicySchema>;
+export type GoogleLoginNonce = z.infer<typeof GoogleLoginNonceSchema>;
+export type GoogleLoginRequest = z.infer<typeof GoogleLoginRequestSchema>;
+export type GoogleLoginResult = z.infer<typeof GoogleLoginResultSchema>;
 export type AdminPasswordPolicyEditRequest = z.infer<typeof AdminPasswordPolicyEditRequestSchema>;
 export type AdminPasswordPolicySaveResult = z.infer<typeof AdminPasswordPolicySaveResultSchema>;
 export type AdminPasswordPolicyResetPreview = z.infer<typeof AdminPasswordPolicyResetPreviewSchema>;

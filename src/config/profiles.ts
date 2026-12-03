@@ -6,6 +6,8 @@ export const NON_SECRET_VAR_NAMES = [
   'AUTH_EMAIL_PASSWORD_ENABLED',
   'AUTH_REQUIRE_EMAIL_VERIFICATION',
   'AUTH_SOCIAL_PROVIDERS',
+  'AUTH_GOOGLE_ENABLED',
+  'AUTH_GOOGLE_CLIENT_ID',
   'AUTH_EMAIL_VERIFICATION_TTL_SECONDS',
   'ADMIN_INVITATION_TTL_SECONDS',
   'AUTH_PASSWORD_MIN_LENGTH',
@@ -40,6 +42,10 @@ export type NonSecretProfile = Record<NonSecretVarName, string>;
 export type CanonicalEnvironment = 'local' | 'sandbox' | 'production';
 
 const NON_SECRET_VAR_NAME_SET: ReadonlySet<string> = new Set(NON_SECRET_VAR_NAMES);
+const OPTIONAL_PROFILE_DEFAULTS = {
+  AUTH_GOOGLE_ENABLED: 'false',
+  AUTH_GOOGLE_CLIENT_ID: '',
+} as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -49,8 +55,10 @@ export function isNonSecretProfile(value: unknown): value is NonSecretProfile {
   if (!isRecord(value)) return false;
   const keys = Object.keys(value);
   return (
-    keys.length === NON_SECRET_VAR_NAMES.length &&
-    keys.every((name) => NON_SECRET_VAR_NAME_SET.has(name) && typeof value[name] === 'string')
+    keys.every((name) => NON_SECRET_VAR_NAME_SET.has(name) && typeof value[name] === 'string') &&
+    NON_SECRET_VAR_NAMES.every(
+      (name) => typeof value[name] === 'string' || Object.hasOwn(OPTIONAL_PROFILE_DEFAULTS, name),
+    )
   );
 }
 
@@ -63,7 +71,7 @@ export function parseNonSecretProfile(value: unknown): NonSecretProfile {
       'Configuration error: compiled profile keys do not match the canonical profile.',
     );
   }
-  return value;
+  return { ...OPTIONAL_PROFILE_DEFAULTS, ...value };
 }
 
 export const SECRET_VAR_NAMES = [
@@ -85,6 +93,8 @@ export const LOCAL_PROFILE: NonSecretProfile = freezeProfile({
   AUTH_EMAIL_PASSWORD_ENABLED: 'true',
   AUTH_REQUIRE_EMAIL_VERIFICATION: 'true',
   AUTH_SOCIAL_PROVIDERS: '',
+  AUTH_GOOGLE_ENABLED: 'false',
+  AUTH_GOOGLE_CLIENT_ID: '',
   AUTH_EMAIL_VERIFICATION_TTL_SECONDS: '3600',
   ADMIN_INVITATION_TTL_SECONDS: '86400',
   AUTH_PASSWORD_MIN_LENGTH: '8',

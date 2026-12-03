@@ -54,6 +54,10 @@ import {
   AdminReaderSocialIdentityParamsSchema,
   AdminReaderSocialIdentityUnlinkSchema,
   AuthConfigSchema,
+  GoogleLoginNonceSchema,
+  GoogleLoginNonceRequestSchema,
+  GoogleLoginRequestSchema,
+  GoogleLoginResultSchema,
   AdminEffectivePasswordPolicySchema,
   AdminPasswordPolicyEditRequestSchema,
   AdminPasswordPolicySaveResultSchema,
@@ -725,6 +729,46 @@ export const authConfigRoute = createRoute({
       description: 'The effective public authentication configuration.',
     },
     ...problemResponses('Configuration failure as RFC 9457 Problem Details.'),
+  },
+});
+
+export const googleLoginNonceRoute = createRoute({
+  method: 'post',
+  path: '/auth/google/nonce',
+  operationId: 'createGoogleLoginNonce',
+  summary: 'Create a browser-bound one-time nonce for Google login',
+  description:
+    'Creates a short-lived nonce for a Google Identity Services callback and binds it to an HttpOnly browser cookie. The button and One Tap use this same operation.',
+  tags: ['identity'],
+  request: {
+    body: { content: { 'application/json': { schema: GoogleLoginNonceRequestSchema } } },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: GoogleLoginNonceSchema } },
+      description: 'The nonce to pass to Google Identity Services.',
+    },
+    ...problemResponses('Google login is disabled or the request origin is not authorized.'),
+  },
+});
+
+export const googleLoginRoute = createRoute({
+  method: 'post',
+  path: '/auth/google/login',
+  operationId: 'loginReaderWithGoogle',
+  summary: 'Sign in a linked Reader with a Google Identity Services credential',
+  description:
+    'Validates a Google ID token and its browser-bound one-use nonce, then authenticates only an eligible Reader already linked by Google sub. It never creates or links identities.',
+  tags: ['identity'],
+  request: {
+    body: { content: { 'application/json': { schema: GoogleLoginRequestSchema } } },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: GoogleLoginResultSchema } },
+      description: 'The standard Reader session cookie was established.',
+    },
+    ...problemResponses('Credential, nonce, authorization or session failure.'),
   },
 });
 
