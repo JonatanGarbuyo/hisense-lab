@@ -19,8 +19,9 @@ const readerId = 'reader-google-fixture';
 
 const { privateKey, publicKey } = await generateKeyPair('RS256', { modulusLength: 2048 });
 const localKeyResolver: JWTVerifyGetKey = () => publicKey;
+const authMailer = new InMemoryAuthMailer();
 const app = createApp({
-  authMailer: new InMemoryAuthMailer(),
+  authMailer,
   googleCredentialKeyResolver: localKeyResolver,
 });
 
@@ -60,10 +61,19 @@ async function signedGoogleCredential(input: {
   readonly audience?: string;
   readonly issuer?: string;
   readonly subject?: string;
+  readonly email?: string;
+  readonly includeEmail?: boolean;
+  readonly emailVerified?: boolean;
+  readonly hostedDomain?: string;
   readonly expiresInSeconds?: number;
 }): Promise<string> {
   const now = Math.floor(Date.now() / 1_000);
-  return new SignJWT({ nonce: input.nonce, email: 'google-reader@fixture.test' })
+  return new SignJWT({
+    nonce: input.nonce,
+    ...(input.includeEmail === false ? {} : { email: input.email ?? 'google-reader@fixture.test' }),
+    email_verified: input.emailVerified ?? true,
+    ...(input.hostedDomain === undefined ? {} : { hd: input.hostedDomain }),
+  })
     .setProtectedHeader({ alg: 'RS256', kid: 'fixture-key' })
     .setIssuer(input.issuer ?? 'https://accounts.google.com')
     .setAudience(input.audience ?? clientId)
@@ -89,6 +99,22 @@ async function issueNonce(
   return { nonce: nonce.nonce, cookie: cookieFromResponse, response };
 }
 
+async function submitGoogleCredential(
+  attempt: { readonly nonce: string; readonly cookie: string },
+  credential: string,
+  environment: Env = testEnv(),
+): Promise<Response> {
+  return app.request(
+    '/v1/auth/google/login',
+    {
+      method: 'POST',
+      headers: requestHeaders(attempt.cookie),
+      body: JSON.stringify({ credential }),
+    },
+    environment,
+  );
+}
+
 async function seedLinkedReader(): Promise<void> {
   const now = Math.floor(Date.now() / 1_000);
   await workerEnv.DB.batch([
@@ -110,6 +136,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await workerEnv.DB.batch([
     workerEnv.DB.prepare('DELETE FROM reader_google_login_attempt'),
+    workerEnv.DB.prepare('DELETE FROM identity_reservation'),
     workerEnv.DB.prepare('DELETE FROM session'),
     workerEnv.DB.prepare('DELETE FROM account'),
     workerEnv.DB.prepare('DELETE FROM "user"'),
@@ -118,6 +145,177 @@ beforeEach(async () => {
 });
 
 describe('Google Reader login HTTP contract', () => {
+  it('creates a verified Gmail Reader and establishes the ordinary Reader session', async () => {
+    await workerEnv.DB.batch([
+      workerEnv.DB.prepare('DELETE FROM account'),
+      workerEnv.DB.prepare('DELETE FROM "user"'),
+    ]);
+    const started = await issueNonce();
+    const credential = await signedGoogleCredential({
+      nonce: started.nonce,
+      subject: 'new-gmail-google-subject',
+      email: 'new.reader@gmail.com',
+    });
+
+    const signup = await app.request(
+      '/v1/auth/google/login',
+      {
+        method: 'POST',
+        headers: requestHeaders(started.cookie),
+        body: JSON.stringify({ credential }),
+      },
+      testEnv(),
+    );
+    expect(
+      await workerEnv.DB.prepare('SELECT id, email_verified FROM "user" WHERE email = ?')
+        .bind('new.reader@gmail.com')
+        .first(),
+    ).not.toBeNull();
+    expect(signup.status).toBe(200);
+    expect(await signup.json()).toEqual({ kind: 'authenticated' });
+    const sessionCookie = cookiePairs(signup).find((cookie) => cookie.startsWith('rch-reader.'));
+    expect(sessionCookie).toBeDefined();
+
+    const me = await app.request(
+      '/v1/me',
+      { method: 'GET', headers: { cookie: sessionCookie ?? '' } },
+      testEnv(),
+    );
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({
+      email: 'new.reader@gmail.com',
+      emailVerified: true,
+      realm: 'reader',
+    });
+  });
+
+  it('does not create an account when public registration is disabled', async () => {
+    const attempt = await issueNonce();
+    const credential = await signedGoogleCredential({
+      nonce: attempt.nonce,
+      subject: 'closed-registration-subject',
+      email: 'closed.registration@gmail.com',
+    });
+
+    const response = await submitGoogleCredential(
+      attempt,
+      credential,
+      testEnv({ AUTH_REGISTRATION_ENABLED: 'false' }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ kind: 'registration-disabled' });
+    expect(
+      await workerEnv.DB.prepare('SELECT 1 FROM "user" WHERE email = ?')
+        .bind('closed.registration@gmail.com')
+        .first(),
+    ).toBeNull();
+  });
+
+  it('does not link a new Google subject to an existing Reader email', async () => {
+    const attempt = await issueNonce();
+    const credential = await signedGoogleCredential({
+      nonce: attempt.nonce,
+      subject: 'different-google-subject',
+      email: 'google-reader@fixture.test',
+    });
+
+    const response = await submitGoogleCredential(attempt, credential);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ kind: 'account-exists' });
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT 1 FROM account WHERE provider_id = 'google' AND account_id = ?",
+      )
+        .bind('different-google-subject')
+        .first(),
+    ).toBeNull();
+  });
+
+  it('does not claim an email held by an active Identity Reservation', async () => {
+    const email = 'reserved.signup@gmail.com';
+    const now = Date.now();
+    await workerEnv.DB.prepare(
+      `INSERT INTO identity_reservation
+       (id, kind, realm, normalized_value, subject_id, workflow_id, created_at, expires_at)
+       VALUES ('google-signup-reservation-fixture', 'email', 'reader', ?, 'other-reader',
+         'other-workflow', ?, ?)`,
+    )
+      .bind(email, now, now + 60_000)
+      .run();
+    const attempt = await issueNonce();
+    const credential = await signedGoogleCredential({
+      nonce: attempt.nonce,
+      subject: 'reserved-google-subject',
+      email,
+    });
+
+    const response = await submitGoogleCredential(attempt, credential);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ kind: 'account-exists' });
+    expect(
+      await workerEnv.DB.prepare('SELECT 1 FROM "user" WHERE email = ?').bind(email).first(),
+    ).toBeNull();
+  });
+
+  it('rejects unverified email claims when the Google subject is not already linked', async () => {
+    const attempt = await issueNonce();
+    const credential = await signedGoogleCredential({
+      nonce: attempt.nonce,
+      subject: 'unverified-google-subject',
+      email: 'unverified.reader@gmail.com',
+      emailVerified: false,
+    });
+
+    const response = await submitGoogleCredential(attempt, credential);
+
+    expect(response.status).toBe(401);
+    expect(
+      await workerEnv.DB.prepare('SELECT 1 FROM "user" WHERE email = ?')
+        .bind('unverified.reader@gmail.com')
+        .first(),
+    ).toBeNull();
+  });
+
+  it('serializes simultaneous signup attempts for the same email and Google subject', async () => {
+    const firstAttempt = await issueNonce();
+    const secondAttempt = await issueNonce();
+    const email = 'concurrent.reader@gmail.com';
+    const [firstCredential, secondCredential] = await Promise.all([
+      signedGoogleCredential({
+        nonce: firstAttempt.nonce,
+        subject: 'concurrent-google-sub',
+        email,
+      }),
+      signedGoogleCredential({
+        nonce: secondAttempt.nonce,
+        subject: 'concurrent-google-sub',
+        email,
+      }),
+    ]);
+
+    const responses = await Promise.all([
+      submitGoogleCredential(firstAttempt, firstCredential),
+      submitGoogleCredential(secondAttempt, secondCredential),
+    ]);
+
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    const results = await Promise.all(responses.map((response) => response.json()));
+    expect(
+      results.filter((result) => (result as { kind?: string }).kind === 'authenticated'),
+    ).toHaveLength(1);
+    expect(
+      results.filter((result) => (result as { kind?: string }).kind === 'account-exists'),
+    ).toHaveLength(1);
+    expect(
+      await workerEnv.DB.prepare('SELECT COUNT(*) AS total FROM "user" WHERE email = ?')
+        .bind(email)
+        .first<{ total: number }>(),
+    ).toMatchObject({ total: 1 });
+  });
+
   it('keeps Google disabled and omits its public client ID unless enabled', async () => {
     const disabledEnv = testEnv({ AUTH_GOOGLE_ENABLED: 'false', AUTH_GOOGLE_CLIENT_ID: '' });
     const config = await app.request('/v1/auth/config', { method: 'GET' }, disabledEnv);
@@ -168,7 +366,29 @@ describe('Google Reader login HTTP contract', () => {
     expect(await me.json()).toMatchObject({ id: readerId, email: 'google-reader@fixture.test' });
   });
 
-  it('rejects reuse of a consumed nonce and never provisions a Reader by email or subject', async () => {
+  it('keeps linked-sub login independent of email claims', async () => {
+    const started = await issueNonce();
+    const credential = await signedGoogleCredential({
+      nonce: started.nonce,
+      email: undefined,
+      includeEmail: false,
+      emailVerified: false,
+    });
+    const login = await app.request(
+      '/v1/auth/google/login',
+      {
+        method: 'POST',
+        headers: requestHeaders(started.cookie),
+        body: JSON.stringify({ credential }),
+      },
+      testEnv(),
+    );
+
+    expect(login.status).toBe(200);
+    expect(cookiePairs(login).some((cookie) => cookie.startsWith('rch-reader.'))).toBe(true);
+  });
+
+  it('rejects nonce reuse and requires local verification for non-authoritative new mailboxes', async () => {
     const started = await issueNonce();
     const credential = await signedGoogleCredential({ nonce: started.nonce });
     const first = await app.request(
@@ -197,6 +417,7 @@ describe('Google Reader login HTTP contract', () => {
     const unlinkedCredential = await signedGoogleCredential({
       nonce: second.nonce,
       subject: 'subject-not-linked',
+      email: 'external-reader@fixture.test',
     });
     const unlinked = await app.request(
       '/v1/auth/google/login',
@@ -207,15 +428,50 @@ describe('Google Reader login HTTP contract', () => {
       },
       testEnv(),
     );
-    expect(unlinked.status).toBe(401);
+    expect(unlinked.status).toBe(200);
+    expect(await unlinked.json()).toEqual({ kind: 'verification-required' });
     expect(
       await workerEnv.DB.prepare('SELECT COUNT(*) AS total FROM "user"').first<{ total: number }>(),
-    ).toMatchObject({ total: 1 });
+    ).toMatchObject({ total: 2 });
+    expect(
+      await workerEnv.DB.prepare('SELECT email_verified AS verified FROM "user" WHERE email = ?')
+        .bind('external-reader@fixture.test')
+        .first<{ verified: number }>(),
+    ).toMatchObject({ verified: 0 });
+    expect(authMailer.sent.at(-1)?.to).toBe('external-reader@fixture.test');
     expect(
       await workerEnv.DB.prepare('SELECT COUNT(*) AS total FROM session').first<{
         total: number;
       }>(),
     ).toMatchObject({ total: 1 });
+
+    const verificationToken = authMailer.sent.at(-1)?.token;
+    expect(verificationToken).toBeDefined();
+    const verification = await app.request(
+      '/v1/auth/verify-email',
+      {
+        method: 'POST',
+        headers: requestHeaders(),
+        body: JSON.stringify({ token: verificationToken }),
+      },
+      testEnv(),
+    );
+    expect(verification.status).toBe(200);
+    const verifiedLoginAttempt = await issueNonce();
+    const verifiedLoginCredential = await signedGoogleCredential({
+      nonce: verifiedLoginAttempt.nonce,
+      subject: 'subject-not-linked',
+      email: 'external-reader@fixture.test',
+    });
+    const verifiedLogin = await submitGoogleCredential(
+      verifiedLoginAttempt,
+      verifiedLoginCredential,
+    );
+    expect(verifiedLogin.status).toBe(200);
+    expect(await verifiedLogin.json()).toEqual({ kind: 'authenticated' });
+    expect(cookiePairs(verifiedLogin).some((cookie) => cookie.startsWith('rch-reader.'))).toBe(
+      true,
+    );
   });
 
   it('rejects Administrator identities and ambiguous duplicate Google associations', async () => {
