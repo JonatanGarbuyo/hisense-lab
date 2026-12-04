@@ -9,6 +9,7 @@ import { createIdentityAuth } from './auth.js';
 import { resolveAuthSecret } from './secret.js';
 import type { JWTVerifyGetKey } from 'jose';
 import { InMemoryAuthMailer } from './mailer.js';
+import { AdminReaderDetailSchema } from './contract.js';
 
 const workerEnv = env;
 const testMigrations = env.TEST_MIGRATIONS as D1Migration[];
@@ -115,6 +116,63 @@ async function submitGoogleCredential(
   );
 }
 
+async function bootstrapAdministratorCookie(): Promise<string> {
+  const email = 'google-timestamp-admin@example.test';
+  const post = async (path: string, body: unknown): Promise<Response> =>
+    app.request(
+      path,
+      { method: 'POST', headers: requestHeaders(), body: JSON.stringify(body) },
+      testEnv(),
+    );
+  const bootstrap = await post('/v1/admin/auth/bootstrap', {
+    name: 'Timestamp Admin',
+    email,
+    password: 'Correct-horse-41',
+  });
+  if (bootstrap.status !== 201) throw new Error('Expected Administrator bootstrap to succeed.');
+  const requested = await post('/v1/admin/auth/request-verification', { email });
+  if (requested.status !== 202) throw new Error('Expected Administrator verification email.');
+  const message = authMailer.sent.at(-1);
+  if (message === undefined) throw new Error('Expected a captured Administrator verification.');
+  const token = new URL(message.url).searchParams.get('token');
+  if (token === null) throw new Error('Expected a verification token.');
+  const verified = await post('/v1/admin/auth/verify-email', { token });
+  if (verified.status !== 200) throw new Error('Expected Administrator email verification.');
+  const login = await post('/v1/admin/auth/login', {
+    email,
+    password: 'Correct-horse-41',
+  });
+  if (login.status !== 200) throw new Error('Expected Administrator login.');
+  const cookie = cookiePairs(login).find((value) => value.startsWith('rch-admin.session_token='));
+  if (cookie === undefined) throw new Error('Expected an Administrator session cookie.');
+  return cookie;
+}
+
+async function expectAdminReaderDate(
+  readerId: string,
+  associationId: string,
+  expectedTimeMs: number,
+): Promise<void> {
+  const administratorCookie = await bootstrapAdministratorCookie();
+  const response = await app.request(
+    `/v1/admin/users/${readerId}`,
+    { headers: { cookie: administratorCookie } },
+    testEnv(),
+  );
+  expect(response.status).toBe(200);
+  const body: unknown = await response.json();
+  const parsed = AdminReaderDetailSchema.safeParse(body);
+  if (!parsed.success) throw new Error(`${parsed.error.message}; payload: ${JSON.stringify(body)}`);
+  const googleIdentity = parsed.data.socialIdentities.find(
+    (identity) => identity.associationId === associationId && identity.provider === 'google',
+  );
+  expect(googleIdentity).toBeDefined();
+  expect(googleIdentity?.linkedAt).toMatch(/^\d{4}-/);
+  expect(Math.abs(Date.parse(googleIdentity?.linkedAt ?? '') - expectedTimeMs)).toBeLessThan(
+    60_000,
+  );
+}
+
 async function seedLinkedReader(): Promise<void> {
   const now = Math.floor(Date.now() / 1_000);
   await workerEnv.DB.batch([
@@ -125,7 +183,7 @@ async function seedLinkedReader(): Promise<void> {
     workerEnv.DB.prepare(
       `INSERT INTO account (id, account_id, provider_id, user_id, created_at, updated_at)
          VALUES (?, ?, 'google', ?, ?, ?)`,
-    ).bind('google-account-fixture', googleSubject, readerId, now, now),
+    ).bind('a1e76524-5b3d-4e13-93b9-347bb9ade091', googleSubject, readerId, now, now),
   ]);
 }
 
@@ -135,6 +193,15 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await workerEnv.DB.batch([
+    workerEnv.DB.prepare('DELETE FROM "admin_session"'),
+    workerEnv.DB.prepare('DELETE FROM "admin_account"'),
+    workerEnv.DB.prepare('DELETE FROM "admin_verification"'),
+    workerEnv.DB.prepare('DELETE FROM "admin_email_verification_token"'),
+    workerEnv.DB.prepare('DELETE FROM "admin_idempotency_record"'),
+    workerEnv.DB.prepare('DELETE FROM "administrator_access_state"'),
+    workerEnv.DB.prepare('DELETE FROM "admin_user"'),
+    workerEnv.DB.prepare('DELETE FROM "admin_bootstrap_attempt"'),
+    workerEnv.DB.prepare('DELETE FROM "admin_bootstrap_guard"'),
     workerEnv.DB.prepare('DELETE FROM reader_google_login_attempt'),
     workerEnv.DB.prepare('DELETE FROM identity_reservation'),
     workerEnv.DB.prepare('DELETE FROM session'),
@@ -187,6 +254,30 @@ describe('Google Reader login HTTP contract', () => {
       emailVerified: true,
       realm: 'reader',
     });
+    const storedDates = await workerEnv.DB.prepare(
+      `SELECT user.id AS user_id, account.id AS association_id,
+              user.created_at AS user_created_at, user.updated_at AS user_updated_at,
+              account.created_at AS account_created_at, account.updated_at AS account_updated_at
+       FROM user JOIN account ON account.user_id = user.id
+       WHERE user.email = ? AND account.provider_id = 'google'`,
+    )
+      .bind('new.reader@gmail.com')
+      .first<{
+        user_id: string;
+        association_id: string;
+        user_created_at: number;
+        user_updated_at: number;
+        account_created_at: number;
+        account_updated_at: number;
+      }>();
+    expect(storedDates).toBeDefined();
+    expect(storedDates?.user_created_at).toBeGreaterThan(1_700_000_000);
+    expect(storedDates?.user_created_at).toBeLessThan(2_000_000_000);
+    expect(storedDates?.user_updated_at).toBeGreaterThan(1_700_000_000);
+    expect(storedDates?.account_created_at).toBeGreaterThan(1_700_000_000);
+    expect(storedDates?.account_updated_at).toBeLessThan(2_000_000_000);
+    if (storedDates === null) throw new Error('Expected Google signup timestamp rows.');
+    await expectAdminReaderDate(storedDates.user_id, storedDates.association_id, Date.now());
   });
 
   it('does not create an account when public registration is disabled', async () => {
@@ -267,6 +358,25 @@ describe('Google Reader login HTTP contract', () => {
     expect(
       await workerEnv.DB.prepare('SELECT COUNT(*) AS total FROM "user"').first<{ total: number }>(),
     ).toMatchObject({ total: 1 });
+    const linkedAt = await workerEnv.DB.prepare(
+      `SELECT account.id AS association_id, account.created_at AS linked_at,
+              user.created_at AS user_created_at,
+              user.updated_at AS user_updated_at
+       FROM user JOIN account ON account.user_id = user.id
+       WHERE user.id = ? AND account.provider_id = 'google' AND account.account_id = ?`,
+    )
+      .bind(readerId, 'auto-link-google-subject')
+      .first<{
+        association_id: string;
+        linked_at: number;
+        user_created_at: number;
+        user_updated_at: number;
+      }>();
+    expect(linkedAt?.linked_at).toBeGreaterThan(1_700_000_000);
+    expect(linkedAt?.linked_at).toBeLessThan(2_000_000_000);
+    expect(linkedAt?.user_created_at).toBeLessThan(2_000_000_000);
+    expect(linkedAt?.user_updated_at).toBeLessThan(2_000_000_000);
+    await expectAdminReaderDate(readerId, linkedAt?.association_id ?? '', Date.now());
   });
 
   it('requires a token-validated hosted domain to auto-link a Workspace mailbox', async () => {
