@@ -47,6 +47,8 @@ import {
   AdminReaderEmailChangeCancelSchema,
   AdminReaderEmailChangeMessageSchema,
   AdminReaderDeletionRequestCreateSchema,
+  AdminReaderDeletionInboxQuerySchema,
+  AdminReaderDeletionInboxSchema,
   AdminReaderDeletionRequestParamsSchema,
   AdminReaderDeletionRequestSchema,
   AdminReaderDeletionRequestStatusSchema,
@@ -1714,6 +1716,25 @@ export const adminReaderDeletionRequestRoute = createRoute({
       description: 'A pending review request was created and effective access suspended.',
     },
     ...adminReaderDeletionRequestResponses,
+  },
+});
+
+export const adminReaderDeletionInboxRoute = createRoute({
+  method: 'get',
+  path: '/admin/deletion-requests',
+  operationId: 'listAdminReaderDeletionRequests',
+  summary: 'List Reader deletion requests for administration',
+  description:
+    'Lists current pending-review or approved Reader deletion requests, ordered oldest first. ' +
+    'Returns a count of all pending-review requests and never includes private notes.',
+  tags: ['admin'],
+  request: { query: AdminReaderDeletionInboxQuerySchema },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: AdminReaderDeletionInboxSchema } },
+      description: 'A page of current Reader deletion requests and the pending-review count.',
+    },
+    ...problemResponses('Authorization or lookup failure as RFC 9457 Problem Details.'),
   },
 });
 

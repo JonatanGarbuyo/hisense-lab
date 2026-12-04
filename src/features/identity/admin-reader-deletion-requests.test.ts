@@ -1371,4 +1371,93 @@ describe('Reader deletion-request HTTP workflow', () => {
         .first<{ count: number }>(),
     ).toEqual({ count: 1 });
   });
+
+  it('lists current requests by state with a global pending count and no private notes', async () => {
+    const administratorCookie = await bootstrapAdministrator();
+    const oldest = await registerReader('inbox-oldest@example.com');
+    const newest = await registerReader('inbox-newest@example.com');
+    const approvedReader = await registerReader('inbox-approved@example.com');
+    const oldestCreated = await createDeletionRequest({
+      readerId: oldest.id,
+      cookie: administratorCookie,
+      accountRevision: 1,
+      key: 'inbox-oldest-request',
+      note: 'private request note',
+    });
+    const newestCreated = await createDeletionRequest({
+      readerId: newest.id,
+      cookie: administratorCookie,
+      accountRevision: 1,
+      key: 'inbox-newest-request',
+    });
+    const approvedCreated = await createDeletionRequest({
+      readerId: approvedReader.id,
+      cookie: administratorCookie,
+      accountRevision: 1,
+      key: 'inbox-approved-request',
+    });
+    const oldestRequest = (await oldestCreated.json()) as { requestId: string };
+    const newestRequest = (await newestCreated.json()) as { requestId: string };
+    const approvedRequest = (await approvedCreated.json()) as { requestId: string };
+    await workerEnv.DB.batch([
+      workerEnv.DB.prepare(
+        'UPDATE reader_deletion_request SET created_at = 1000 WHERE id = ?',
+      ).bind(oldestRequest.requestId),
+      workerEnv.DB.prepare(
+        'UPDATE reader_deletion_request SET created_at = 3000 WHERE id = ?',
+      ).bind(newestRequest.requestId),
+      workerEnv.DB.prepare(
+        'UPDATE reader_deletion_request SET created_at = 2000 WHERE id = ?',
+      ).bind(approvedRequest.requestId),
+    ]);
+    await transitionDeletionRequest({
+      readerId: approvedReader.id,
+      requestId: approvedRequest.requestId,
+      cookie: administratorCookie,
+      revision: 1,
+      key: 'inbox-approve-request',
+      state: 'approved',
+      note: 'private decision note',
+    });
+
+    const anonymous = await request('/v1/admin/deletion-requests', 'GET');
+    expect(anonymous.status).toBe(401);
+    const pending = await request(
+      '/v1/admin/deletion-requests?state=pending_review&limit=1',
+      'GET',
+      {
+        cookie: administratorCookie,
+      },
+    );
+    expect(pending.status).toBe(200);
+    expect(pending.headers.get('cache-control')).toBe('private, no-store');
+    expect(await pending.json()).toMatchObject({
+      total: 2,
+      pendingCount: 2,
+      limit: 1,
+      offset: 0,
+      items: [{ userId: oldest.id, email: 'inbox-oldest@example.com', state: 'pending_review' }],
+    });
+    const nextPending = await request('/v1/admin/deletion-requests?limit=1&offset=1', 'GET', {
+      cookie: administratorCookie,
+    });
+    const nextPendingBody = (await nextPending.json()) as {
+      items: { userId: string; email: string }[];
+    };
+    expect(nextPendingBody.items[0]).toMatchObject({
+      userId: newest.id,
+      email: 'inbox-newest@example.com',
+    });
+    const approved = await request('/v1/admin/deletion-requests?state=approved', 'GET', {
+      cookie: administratorCookie,
+    });
+    const approvedBody = await approved.text();
+    expect(JSON.parse(approvedBody)).toMatchObject({
+      total: 1,
+      pendingCount: 2,
+      items: [{ userId: approvedReader.id, state: 'approved' }],
+    });
+    expect(approvedBody).not.toContain('private request note');
+    expect(approvedBody).not.toContain('private decision note');
+  });
 });

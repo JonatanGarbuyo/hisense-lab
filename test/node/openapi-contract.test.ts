@@ -57,6 +57,7 @@ describe('generated OpenAPI artifact', () => {
       'POST /v1/admin/administrators/{administratorId}/email-verification/messages',
       'POST /v1/admin/administrators/{administratorId}/password-recovery/messages',
       'GET /v1/admin/audit-events',
+      'GET /v1/admin/deletion-requests',
       'GET /v1/admin/users/{userId}',
       'GET /v1/admin/users/{userId}/activity',
       'GET /v1/admin/users/{userId}/sessions',

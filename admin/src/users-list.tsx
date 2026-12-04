@@ -71,6 +71,11 @@ function UsersListContent() {
       <p role="status">
         {total} {total === 1 ? 'usuario' : 'usuarios'} en total
       </p>
+      <p>
+        <Link className={buttonVariants({ variant: 'outline' })} to="/users/deletion-requests">
+          Solicitudes de eliminación
+        </Link>
+      </p>
       <DataTable bulkActionButtons={false} rowClick={false} tableLabel="Listado de usuarios">
         <DataTable.Col source="email" label="Correo electrónico" />
         <DataTable.Col

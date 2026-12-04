@@ -22,7 +22,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
-import { House, List, Settings, Shell } from "lucide-react";
+import { ClipboardList, House, List, Settings, Shell } from "lucide-react";
 
 /**
  * Navigation sidebar displaying menu items, allowing users to navigate between different sections of the application.
@@ -41,6 +41,7 @@ export function AppSidebar() {
   const resources = useResourceDefinitions();
   const { openMobile, setOpenMobile } = useSidebar();
   const settingsMatch = useMatch({ path: "/settings/password-policy", end: true });
+  const deletionInboxMatch = useMatch({ path: "/users/deletion-requests", end: true });
   const handleClick = () => {
     if (openMobile) {
       setOpenMobile(false);
@@ -86,6 +87,15 @@ export function AppSidebar() {
                     onClick={handleClick}
                   />
                 ))}
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  render={<LinkBase to="/users/deletion-requests" onClick={handleClick} />}
+                  isActive={!!deletionInboxMatch}
+                >
+                  <ClipboardList />
+                  Solicitudes de eliminación
+                </SidebarMenuButton>
+              </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

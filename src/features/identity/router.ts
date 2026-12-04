@@ -54,6 +54,7 @@ import {
   type RequestReaderMessageOutcome,
 } from './admin-reader-email.js';
 import { createAdminAccountDetailsOperations } from './admin-account-details.js';
+import { authorizeAdministrator } from './admin-authorization.js';
 import { readAdminReaderActivity } from './admin-reader-activity.js';
 import {
   listAdminReaderSessions,
@@ -166,6 +167,7 @@ import {
   adminReaderEmailChangeMessageRoute,
   adminReaderEmailChangeCancelRoute,
   adminReaderDeletionRequestRoute,
+  adminReaderDeletionInboxRoute,
   adminReaderDeletionRequestStatusRoute,
   adminUserAccountDetailsRoute,
   adminUsersRoute,
@@ -2682,6 +2684,69 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     if (outcome.kind !== 'success') return readerDeletionRequestProblem(c, outcome) as never;
     c.header('ETag', `"${String(outcome.value.accountRevision)}"`);
     return c.json(outcome.value, 201);
+  });
+
+  router.openapi(adminReaderDeletionInboxRoute, async (c) => {
+    const runtime = requestIdentityRuntime(c, override);
+    c.header('Cache-Control', 'private, no-store');
+    const session = await runtime.resolveAdministratorSessionContext(
+      c.req.raw.headers,
+      c.get('requestId'),
+    );
+    if (session === null) return administratorSessionProblem(c);
+    const authorization = await authorizeAdministrator({
+      auth: runtime.administration(),
+      db: c.env.DB,
+      administratorId: session.administrator.id,
+      headers: c.req.raw.headers,
+    });
+    if (authorization.kind === 'forbidden') {
+      return problem(c, 403, 'forbidden', 'Forbidden', 'Administrator access is required.');
+    }
+    if (authorization.kind === 'administrator-disabled') {
+      return problem(c, 403, 'administrator-disabled', 'Administrator disabled');
+    }
+    const query = c.req.valid('query');
+    const rows = await c.env.DB.prepare(
+      `SELECT request.id AS request_id, request.user_id, reader.email, request.state,
+              request.created_at
+       FROM reader_deletion_request AS request
+       INNER JOIN user AS reader ON reader.id = request.user_id
+       WHERE request.state = ? AND (reader.role IS NULL OR reader.role <> 'admin')
+       ORDER BY request.created_at ASC, request.id ASC
+       LIMIT ? OFFSET ?`,
+    )
+      .bind(query.state, query.limit, query.offset)
+      .all<{
+        request_id: string;
+        user_id: string;
+        email: string;
+        state: 'pending_review' | 'approved';
+        created_at: number;
+      }>();
+    const totals = await c.env.DB.prepare(
+      `SELECT
+         (SELECT count(*) FROM reader_deletion_request WHERE state = ?) AS total,
+         (SELECT count(*) FROM reader_deletion_request WHERE state = 'pending_review') AS pending_count`,
+    )
+      .bind(query.state)
+      .first<{ total: number; pending_count: number }>();
+    return c.json(
+      {
+        items: rows.results.map((row) => ({
+          requestId: row.request_id,
+          userId: row.user_id,
+          email: row.email,
+          state: row.state,
+          createdAt: new Date(row.created_at).toISOString(),
+        })),
+        total: totals?.total ?? 0,
+        pendingCount: totals?.pending_count ?? 0,
+        limit: query.limit,
+        offset: query.offset,
+      },
+      200,
+    );
   });
 
   router.openapi(adminReaderDeletionRequestStatusRoute, async (c) => {

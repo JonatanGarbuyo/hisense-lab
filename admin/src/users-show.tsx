@@ -49,8 +49,18 @@ function listSearch(state: unknown): string {
   return typeof value === 'string' && value.startsWith('?') && value.length <= 2048 ? value : '';
 }
 
-function BackToUsers({ search }: { search: string }) {
-  return <Link to={{ pathname: '/users', search }}>Volver a la lista</Link>;
+function BackToUsers({
+  search,
+  fromDeletionInbox,
+}: {
+  search: string;
+  fromDeletionInbox: boolean;
+}) {
+  return (
+    <Link to={fromDeletionInbox ? '/users/deletion-requests' : { pathname: '/users', search }}>
+      {fromDeletionInbox ? 'Volver a solicitudes de eliminación' : 'Volver a la lista'}
+    </Link>
+  );
 }
 
 function SummaryRow({
@@ -92,7 +102,7 @@ function UserSummary({
   accountDetailsError: boolean;
   accountDetailsLoading: boolean;
   retryAccountDetails: () => void;
-  navigationState: { fromList: string } | undefined;
+  navigationState: { fromList: string; fromDeletionInbox: boolean } | undefined;
 }) {
   const accessState = record.access.state === 'active' ? 'Activo' : 'Deshabilitado';
   const effectiveAccess =
@@ -683,7 +693,13 @@ export function UsersShow() {
   const { id } = useParams();
   const location = useLocation();
   const search = listSearch(location.state);
-  const navigationState = search.length > 0 ? { fromList: search } : undefined;
+  const locationState: unknown = location.state;
+  const fromDeletionInbox =
+    locationState !== null &&
+    typeof locationState === 'object' &&
+    Reflect.get(locationState, 'fromDeletionInbox') === true;
+  const navigationState =
+    search.length > 0 || fromDeletionInbox ? { fromList: search, fromDeletionInbox } : undefined;
   const validId = id !== undefined && id.length > 0 && id.length <= 128;
   const [activeTab, setActiveTab] = useState('summary');
   const [emailChangeTerminalState, setEmailChangeTerminalState] = useState<string | null>(null);
@@ -716,7 +732,7 @@ export function UsersShow() {
           <h2>Solicitud inválida</h2>
           <p>Revisa el identificador del usuario.</p>
         </div>
-        <BackToUsers search={search} />
+        <BackToUsers search={search} fromDeletionInbox={fromDeletionInbox} />
       </DetailState>
     );
   }
@@ -740,7 +756,7 @@ export function UsersShow() {
             <h2>Acceso denegado</h2>
             <p>Tu cuenta no tiene permiso para ver este usuario.</p>
           </div>
-          <BackToUsers search={search} />
+          <BackToUsers search={search} fromDeletionInbox={fromDeletionInbox} />
         </DetailState>
       );
     }
@@ -751,7 +767,7 @@ export function UsersShow() {
             <h2>Usuario no encontrado</h2>
             <p>No existe ningún usuario con este identificador.</p>
           </div>
-          <BackToUsers search={search} />
+          <BackToUsers search={search} fromDeletionInbox={fromDeletionInbox} />
         </DetailState>
       );
     }
@@ -768,7 +784,7 @@ export function UsersShow() {
             Reintentar
           </Button>
         </div>
-        <BackToUsers search={search} />
+        <BackToUsers search={search} fromDeletionInbox={fromDeletionInbox} />
       </DetailState>
     );
   }
@@ -895,7 +911,7 @@ export function UsersShow() {
           </TabsContent>
         </Tabs>
         <p>
-          <BackToUsers search={search} />
+          <BackToUsers search={search} fromDeletionInbox={fromDeletionInbox} />
         </p>
       </div>
     </Show>
