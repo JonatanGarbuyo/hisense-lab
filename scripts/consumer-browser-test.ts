@@ -332,6 +332,7 @@ export default {
           nonce?: unknown;
           email?: unknown;
           subject?: unknown;
+          hostedDomain?: unknown;
         };
         assert(
           typeof input.nonce === 'string',
@@ -342,6 +343,7 @@ export default {
           nonce: input.nonce,
           email: typeof input.email === 'string' ? input.email : email,
           email_verified: true,
+          ...(typeof input.hostedDomain === 'string' ? { hd: input.hostedDomain } : {}),
         })
           .setProtectedHeader({ alg: 'RS256', kid: 'browser-fixture-key' })
           .setIssuer('https://accounts.google.com')
@@ -457,6 +459,8 @@ export default {
       credentialEmail = email,
       credentialSubject = FIXTURE_GOOGLE_SUBJECT,
       shouldKeepExistingReader = true,
+      expectedReaderSubject = loginRecord.subject,
+      credentialHostedDomain?: string,
     ): Promise<void> => {
       let result: unknown;
       try {
@@ -470,14 +474,14 @@ export default {
               async renderButton() {
                 const response = await fetch('/__fixture/google-credential', {
                   method: 'POST', headers: { 'content-type': 'application/json' },
-                  body: JSON.stringify({ nonce: this.nonce, email: ${JSON.stringify(credentialEmail)}, subject: ${JSON.stringify(credentialSubject)} }),
+                  body: JSON.stringify({ nonce: this.nonce, email: ${JSON.stringify(credentialEmail)}, subject: ${JSON.stringify(credentialSubject)}, hostedDomain: ${JSON.stringify(credentialHostedDomain)} }),
                 });
                 this.callback(await response.json());
               },
               async prompt() {
                 const response = await fetch('/__fixture/google-credential', {
                   method: 'POST', headers: { 'content-type': 'application/json' },
-                  body: JSON.stringify({ nonce: this.nonce, email: ${JSON.stringify(credentialEmail)}, subject: ${JSON.stringify(credentialSubject)} }),
+                  body: JSON.stringify({ nonce: this.nonce, email: ${JSON.stringify(credentialEmail)}, subject: ${JSON.stringify(credentialSubject)}, hostedDomain: ${JSON.stringify(credentialHostedDomain)} }),
                 });
                 this.callback(await response.json());
               },
@@ -507,8 +511,8 @@ export default {
       assert(googleState !== null, `${entryPoint} receives Reader State`);
       assert(
         shouldKeepExistingReader
-          ? googleState.subject === loginRecord.subject
-          : googleState.subject !== loginRecord.subject,
+          ? googleState.subject === expectedReaderSubject
+          : googleState.subject !== expectedReaderSubject,
         shouldKeepExistingReader
           ? `${entryPoint} keeps the linked Reader`
           : `${entryPoint} creates a distinct Gmail Reader`,
@@ -520,6 +524,38 @@ export default {
     };
     await runFakeGisEntryPoint('button');
     await runFakeGisEntryPoint('one-tap');
+    phase = 'Workspace GIS auto-links the locally verified Reader';
+    const workspaceEmail = 'browser-workspace-reader@workspace.example';
+    const workspacePassword = 'Isolated-workspace-credential-42';
+    const workspaceRegistered = await browserJson(
+      page,
+      outcomeOf(
+        `client.register({ name: 'Workspace Reader', email: '${workspaceEmail}', password: '${workspacePassword}' })`,
+      ),
+    );
+    assert(
+      asRecord(workspaceRegistered)?.ok === true,
+      'register Workspace Reader through typed API',
+    );
+    await verifyLatestEmail();
+    const workspaceLogin = await browserJson(
+      page,
+      outcomeOf(`client.login({ email: '${workspaceEmail}', password: '${workspacePassword}' })`),
+    );
+    const workspaceLoginRecord = asRecord(asRecord(workspaceLogin)?.value);
+    assert(asRecord(workspaceLogin)?.ok === true, 'verified Workspace Reader can sign in locally');
+    assert(
+      typeof workspaceLoginRecord?.subject === 'string',
+      'Workspace Reader has an opaque subject',
+    );
+    await runFakeGisEntryPoint(
+      'button',
+      workspaceEmail,
+      'browser-workspace-google-subject',
+      true,
+      workspaceLoginRecord.subject,
+      'workspace.example',
+    );
     await runFakeGisEntryPoint(
       'button',
       'browser-new-reader@gmail.com',

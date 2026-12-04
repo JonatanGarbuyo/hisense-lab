@@ -444,7 +444,7 @@ export interface paths {
         put?: never;
         /**
          * Sign in or register a Reader with a Google Identity Services credential
-         * @description Validates a Google ID token and its browser-bound one-use nonce. An eligible linked Reader signs in by Google sub; otherwise a new Reader may be created only when public registration is enabled and Google verified the email. Email collisions are never auto-linked. Non-authoritative mailboxes require local verification before access.
+         * @description Validates a Google ID token and its browser-bound one-use nonce. An eligible linked Reader signs in by Google sub. An eligible existing Reader may be auto-linked only when its local email is verified and Google verifies an authoritative Gmail or Workspace mailbox. Otherwise, a new Reader may be created only when public registration is enabled and Google verified the email. Non-authoritative mailboxes require local verification before access.
          */
         post: operations["loginReaderWithGoogle"];
         delete?: never;

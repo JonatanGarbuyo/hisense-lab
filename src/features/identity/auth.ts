@@ -169,6 +169,127 @@ export function createIdentityAuth(input: IdentityAuthInput) {
   });
 }
 
+interface GoogleReaderMatch {
+  readonly id: string;
+  readonly role: string | null;
+  readonly emailVerified: number;
+  readonly accessState: string;
+  readonly deletionBlocked: number;
+}
+
+function isEligibleGoogleReader(
+  reader: GoogleReaderMatch | undefined,
+): reader is GoogleReaderMatch {
+  return (
+    reader !== undefined &&
+    reader.role !== 'admin' &&
+    reader.emailVerified === 1 &&
+    reader.accessState === 'active' &&
+    reader.deletionBlocked === 0
+  );
+}
+
+async function linkGoogleIdentityToReader(input: {
+  readonly db: D1Database;
+  readonly readerId: string;
+  readonly email: string;
+  readonly googleSubject: string;
+}): Promise<boolean> {
+  const now = Date.now();
+  const workflowId = crypto.randomUUID();
+  const emailReservationId = crypto.randomUUID();
+  const googleReservationId = crypto.randomUUID();
+  const expiresAt = now + 15 * 60 * 1000;
+  const createdAt = now;
+
+  try {
+    const results = await input.db.batch([
+      input.db.prepare('DELETE FROM identity_reservation WHERE expires_at <= ?').bind(now),
+      input.db
+        .prepare(
+          `INSERT INTO identity_reservation
+           (id, kind, realm, normalized_value, subject_id, workflow_id, created_at, expires_at)
+           VALUES (?, 'email', 'reader', ?, ?, ?, ?, ?)`,
+        )
+        .bind(emailReservationId, input.email, input.readerId, workflowId, now, expiresAt),
+      input.db
+        .prepare(
+          `INSERT INTO identity_reservation
+           (id, kind, realm, normalized_value, subject_id, workflow_id, created_at, expires_at)
+           VALUES (?, 'google-sub', 'reader', ?, ?, ?, ?, ?)`,
+        )
+        .bind(googleReservationId, input.googleSubject, input.readerId, workflowId, now, expiresAt),
+      input.db
+        .prepare(
+          `INSERT INTO account
+           (id, account_id, provider_id, user_id, created_at, updated_at)
+           SELECT ?, ?, 'google', ?, ?, ?
+           WHERE EXISTS (
+             SELECT 1 FROM "user" AS reader
+             LEFT JOIN reader_access_state AS access ON access.user_id = reader.id
+             WHERE reader.id = ?
+               AND lower(trim(reader.email)) = ?
+               AND reader.email_verified = 1
+               AND (reader.role IS NULL OR reader.role <> 'admin')
+               AND COALESCE(access.state, 'active') = 'active'
+               AND NOT EXISTS (
+                 SELECT 1 FROM reader_deletion_request AS deletion
+                 WHERE deletion.user_id = reader.id
+                   AND deletion.state IN ('pending_review', 'approved')
+               )
+           )
+             AND EXISTS (
+               SELECT 1 FROM identity_reservation
+               WHERE id = ? AND kind = 'email' AND realm = 'reader'
+                 AND normalized_value = ? AND subject_id = ? AND workflow_id = ?
+             )
+             AND EXISTS (
+               SELECT 1 FROM identity_reservation
+               WHERE id = ? AND kind = 'google-sub' AND realm = 'reader'
+                 AND normalized_value = ? AND subject_id = ? AND workflow_id = ?
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM account
+               WHERE provider_id = 'google' AND account_id = ?
+             )`,
+        )
+        .bind(
+          crypto.randomUUID(),
+          input.googleSubject,
+          input.readerId,
+          createdAt,
+          createdAt,
+          input.readerId,
+          input.email,
+          emailReservationId,
+          input.email,
+          input.readerId,
+          workflowId,
+          googleReservationId,
+          input.googleSubject,
+          input.readerId,
+          workflowId,
+          input.googleSubject,
+        ),
+      input.db
+        .prepare('DELETE FROM identity_reservation WHERE id = ? AND workflow_id = ?')
+        .bind(emailReservationId, workflowId),
+      input.db
+        .prepare(
+          `DELETE FROM identity_reservation
+           WHERE id = ? AND workflow_id = ?
+             AND NOT EXISTS (
+               SELECT 1 FROM account WHERE provider_id = 'google' AND account_id = ?
+             )`,
+        )
+        .bind(googleReservationId, workflowId, input.googleSubject),
+    ]);
+    return results[3]?.meta.changes === 1;
+  } catch {
+    return false;
+  }
+}
+
 // This narrowly scoped server-only Better Auth capability resolves the
 // existing Google association by verified `sub`, or atomically provisions an
 // eligible new Reader before creating a session. `createAuthEndpoint.serverOnly`
@@ -235,98 +356,135 @@ function googleReaderSessionPlugin(db: D1Database, registrationEnabled: boolean)
           } else {
             const email = ctx.body.email;
             if (email === null || !ctx.body.emailVerified) throw ctx.error('UNAUTHORIZED');
-            if (!registrationEnabled) return ctx.json({ kind: 'registration-disabled' as const });
-
             const normalizedEmail = email.trim().toLowerCase();
-            const existing = await db
-              .prepare('SELECT 1 AS present FROM "user" WHERE lower(email) = ? LIMIT 1')
-              .bind(normalizedEmail)
-              .first<{ present: number }>();
-            const reservation = await db
-              .prepare(
-                `SELECT 1 AS present FROM identity_reservation
-                 WHERE kind = 'email' AND normalized_value = ? AND expires_at > ? LIMIT 1`,
-              )
-              .bind(normalizedEmail, Date.now())
-              .first<{ present: number }>();
-            if (existing !== null || reservation !== null) {
-              return ctx.json({ kind: 'account-exists' as const });
-            }
-
-            const now = Date.now();
-            const workflowId = crypto.randomUUID();
-            const userId = crypto.randomUUID();
             const mailboxDomain = normalizedEmail.split('@').at(-1);
             const authoritative =
               mailboxDomain === 'gmail.com' ||
               mailboxDomain === 'googlemail.com' ||
               (ctx.body.hostedDomain !== null && ctx.body.hostedDomain === mailboxDomain);
-            const createdAt = new Date(now);
-            try {
-              await db.batch([
-                db.prepare('DELETE FROM identity_reservation WHERE expires_at <= ?').bind(now),
-                db
-                  .prepare(
-                    `INSERT INTO identity_reservation
+            const matchingReaders = await db
+              .prepare(
+                `SELECT reader.id AS id,
+                        reader.role AS role,
+                        reader.email_verified AS emailVerified,
+                        COALESCE(access.state, 'active') AS accessState,
+                        EXISTS (
+                          SELECT 1 FROM reader_deletion_request AS deletion
+                          WHERE deletion.user_id = reader.id
+                            AND deletion.state IN ('pending_review', 'approved')
+                        ) AS deletionBlocked
+                 FROM "user" AS reader
+                 LEFT JOIN reader_access_state AS access ON access.user_id = reader.id
+                 WHERE lower(trim(reader.email)) = ?
+                 LIMIT 2`,
+              )
+              .bind(normalizedEmail)
+              .all<GoogleReaderMatch>();
+            if (matchingReaders.results.length > 0) {
+              if (
+                matchingReaders.results.length !== 1 ||
+                !authoritative ||
+                !isEligibleGoogleReader(matchingReaders.results[0])
+              ) {
+                return ctx.json({ kind: 'account-exists' as const });
+              }
+              const matchedReader = matchingReaders.results[0];
+              const linked = await linkGoogleIdentityToReader({
+                db,
+                readerId: matchedReader.id,
+                email: normalizedEmail,
+                googleSubject: ctx.body.subject,
+              });
+              if (!linked) return ctx.json({ kind: 'account-exists' as const });
+              identity = await ctx.context.internalAdapter.findUserById(matchedReader.id);
+              if (!identity?.emailVerified) throw ctx.error('UNAUTHORIZED');
+            } else {
+              if (!registrationEnabled) return ctx.json({ kind: 'registration-disabled' as const });
+              const reservation = await db
+                .prepare(
+                  `SELECT 1 AS present FROM identity_reservation
+                   WHERE kind = 'email' AND normalized_value = ? AND expires_at > ? LIMIT 1`,
+                )
+                .bind(normalizedEmail, Date.now())
+                .first<{ present: number }>();
+              if (reservation !== null) return ctx.json({ kind: 'account-exists' as const });
+
+              const now = Date.now();
+              const workflowId = crypto.randomUUID();
+              const userId = crypto.randomUUID();
+              const existing = await db
+                .prepare('SELECT 1 AS present FROM "user" WHERE lower(email) = ? LIMIT 1')
+                .bind(normalizedEmail)
+                .first<{ present: number }>();
+              if (existing !== null) return ctx.json({ kind: 'account-exists' as const });
+
+              const createdAt = new Date(now);
+              try {
+                await db.batch([
+                  db.prepare('DELETE FROM identity_reservation WHERE expires_at <= ?').bind(now),
+                  db
+                    .prepare(
+                      `INSERT INTO identity_reservation
                      (id, kind, realm, normalized_value, subject_id, workflow_id, created_at, expires_at)
                      VALUES (?, 'google-sub', 'reader', ?, ?, ?, ?, ?)`,
-                  )
-                  .bind(
-                    crypto.randomUUID(),
-                    ctx.body.subject,
-                    userId,
-                    workflowId,
-                    now,
-                    now + 15 * 60 * 1000,
-                  ),
-                db
-                  .prepare(
-                    `INSERT INTO "user"
+                    )
+                    .bind(
+                      crypto.randomUUID(),
+                      ctx.body.subject,
+                      userId,
+                      workflowId,
+                      now,
+                      now + 15 * 60 * 1000,
+                    ),
+                  db
+                    .prepare(
+                      `INSERT INTO "user"
                      (id, name, email, email_verified, image, created_at, updated_at, role)
                      VALUES (?, ?, ?, ?, NULL, ?, ?, NULL)`,
-                  )
-                  .bind(
-                    userId,
-                    normalizedEmail,
-                    normalizedEmail,
-                    authoritative ? 1 : 0,
-                    createdAt.getTime(),
-                    createdAt.getTime(),
-                  ),
-                db
-                  .prepare(
-                    `INSERT INTO account
+                    )
+                    .bind(
+                      userId,
+                      normalizedEmail,
+                      normalizedEmail,
+                      authoritative ? 1 : 0,
+                      createdAt.getTime(),
+                      createdAt.getTime(),
+                    ),
+                  db
+                    .prepare(
+                      `INSERT INTO account
                      (id, account_id, provider_id, user_id, created_at, updated_at)
                      VALUES (?, ?, 'google', ?, ?, ?)`,
-                  )
-                  .bind(
-                    crypto.randomUUID(),
-                    ctx.body.subject,
-                    userId,
-                    createdAt.getTime(),
-                    createdAt.getTime(),
-                  ),
-                db
-                  .prepare(
-                    `INSERT INTO identity_reservation
+                    )
+                    .bind(
+                      crypto.randomUUID(),
+                      ctx.body.subject,
+                      userId,
+                      createdAt.getTime(),
+                      createdAt.getTime(),
+                    ),
+                  db
+                    .prepare(
+                      `INSERT INTO identity_reservation
                      (id, kind, realm, normalized_value, subject_id, workflow_id, created_at, expires_at)
                      VALUES (?, 'email', 'reader', ?, ?, ?, ?, ?)`,
-                  )
-                  .bind(
-                    crypto.randomUUID(),
-                    normalizedEmail,
-                    userId,
-                    workflowId,
-                    now,
-                    now + 15 * 60 * 1000,
-                  ),
-              ]);
-            } catch {
-              return ctx.json({ kind: 'account-exists' as const });
+                    )
+                    .bind(
+                      crypto.randomUUID(),
+                      normalizedEmail,
+                      userId,
+                      workflowId,
+                      now,
+                      now + 15 * 60 * 1000,
+                    ),
+                ]);
+              } catch {
+                return ctx.json({ kind: 'account-exists' as const });
+              }
+              identity = await ctx.context.internalAdapter.findUserById(userId);
+              if (identity === null) throw ctx.error('INTERNAL_SERVER_ERROR');
+              if (!authoritative) return ctx.json({ kind: 'verification-required' as const });
             }
-            identity = await ctx.context.internalAdapter.findUserById(userId);
-            if (identity === null) throw ctx.error('INTERNAL_SERVER_ERROR');
-            if (!authoritative) return ctx.json({ kind: 'verification-required' as const });
           }
           const session = await ctx.context.internalAdapter.createSession(identity.id);
           await setSessionCookie(ctx, { session, user: identity });
