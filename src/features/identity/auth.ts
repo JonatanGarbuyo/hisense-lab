@@ -200,7 +200,7 @@ async function linkGoogleIdentityToReader(input: {
   const emailReservationId = crypto.randomUUID();
   const googleReservationId = crypto.randomUUID();
   const expiresAt = now + 15 * 60 * 1000;
-  const createdAt = now;
+  const createdAt = Math.floor(now / 1_000);
 
   try {
     const results = await input.db.batch([
@@ -418,7 +418,7 @@ function googleReaderSessionPlugin(db: D1Database, registrationEnabled: boolean)
                 .first<{ present: number }>();
               if (existing !== null) return ctx.json({ kind: 'account-exists' as const });
 
-              const createdAt = new Date(now);
+              const createdAt = Math.floor(now / 1_000);
               try {
                 await db.batch([
                   db.prepare('DELETE FROM identity_reservation WHERE expires_at <= ?').bind(now),
@@ -447,8 +447,8 @@ function googleReaderSessionPlugin(db: D1Database, registrationEnabled: boolean)
                       normalizedEmail,
                       normalizedEmail,
                       authoritative ? 1 : 0,
-                      createdAt.getTime(),
-                      createdAt.getTime(),
+                      createdAt,
+                      createdAt,
                     ),
                   db
                     .prepare(
@@ -456,13 +456,7 @@ function googleReaderSessionPlugin(db: D1Database, registrationEnabled: boolean)
                      (id, account_id, provider_id, user_id, created_at, updated_at)
                      VALUES (?, ?, 'google', ?, ?, ?)`,
                     )
-                    .bind(
-                      crypto.randomUUID(),
-                      ctx.body.subject,
-                      userId,
-                      createdAt.getTime(),
-                      createdAt.getTime(),
-                    ),
+                    .bind(crypto.randomUUID(), ctx.body.subject, userId, createdAt, createdAt),
                   db
                     .prepare(
                       `INSERT INTO identity_reservation
