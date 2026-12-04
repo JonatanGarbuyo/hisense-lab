@@ -199,6 +199,8 @@ async function linkGoogleIdentityToReader(input: {
   const workflowId = crypto.randomUUID();
   const emailReservationId = crypto.randomUUID();
   const googleReservationId = crypto.randomUUID();
+  const accountId = crypto.randomUUID();
+  const eventId = crypto.randomUUID();
   const expiresAt = now + 15 * 60 * 1000;
   const createdAt = Math.floor(now / 1_000);
 
@@ -254,7 +256,7 @@ async function linkGoogleIdentityToReader(input: {
              )`,
         )
         .bind(
-          crypto.randomUUID(),
+          accountId,
           input.googleSubject,
           input.readerId,
           createdAt,
@@ -271,6 +273,18 @@ async function linkGoogleIdentityToReader(input: {
           workflowId,
           input.googleSubject,
         ),
+      input.db
+        .prepare(
+          `INSERT INTO identity_event
+           (id, version, type, occurred_at, actor_realm, actor_id, subject_realm, subject_id,
+            result, request_id, problem_code, metadata)
+           SELECT ?, 1, 'google-identity-linked', ?, 'reader', ?, 'reader', ?, 'success', ?, NULL,
+             '{"provider":"google","mode":"auto-link"}'
+           WHERE EXISTS (
+             SELECT 1 FROM account WHERE id = ? AND user_id = ? AND provider_id = 'google'
+           )`,
+        )
+        .bind(eventId, now, input.readerId, input.readerId, workflowId, accountId, input.readerId),
       input.db
         .prepare('DELETE FROM identity_reservation WHERE id = ? AND workflow_id = ?')
         .bind(emailReservationId, workflowId),
@@ -412,6 +426,8 @@ function googleReaderSessionPlugin(db: D1Database, registrationEnabled: boolean)
               const now = Date.now();
               const workflowId = crypto.randomUUID();
               const userId = crypto.randomUUID();
+              const accountId = crypto.randomUUID();
+              const eventId = crypto.randomUUID();
               const existing = await db
                 .prepare('SELECT 1 AS present FROM "user" WHERE lower(email) = ? LIMIT 1')
                 .bind(normalizedEmail)
@@ -456,7 +472,19 @@ function googleReaderSessionPlugin(db: D1Database, registrationEnabled: boolean)
                      (id, account_id, provider_id, user_id, created_at, updated_at)
                      VALUES (?, ?, 'google', ?, ?, ?)`,
                     )
-                    .bind(crypto.randomUUID(), ctx.body.subject, userId, createdAt, createdAt),
+                    .bind(accountId, ctx.body.subject, userId, createdAt, createdAt),
+                  db
+                    .prepare(
+                      `INSERT INTO identity_event
+                        (id, version, type, occurred_at, actor_realm, actor_id, subject_realm, subject_id,
+                         result, request_id, problem_code, metadata)
+                        SELECT ?, 1, 'google-identity-linked', ?, 'reader', ?, 'reader', ?, 'success', ?, NULL,
+                          '{"provider":"google","mode":"signup"}'
+                        WHERE EXISTS (
+                          SELECT 1 FROM account WHERE id = ? AND user_id = ? AND provider_id = 'google'
+                        )`,
+                    )
+                    .bind(eventId, now, userId, userId, workflowId, accountId, userId),
                   db
                     .prepare(
                       `INSERT INTO identity_reservation

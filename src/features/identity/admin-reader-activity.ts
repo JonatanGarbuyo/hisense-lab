@@ -8,6 +8,7 @@ import {
   ReaderSessionRevokedMetadataSchema,
   ReaderSessionsRevokedMetadataSchema,
   SocialIdentityUnlinkedMetadataSchema,
+  GoogleIdentityLinkedMetadataSchema,
 } from './contract.js';
 import { authorizeAdministrator } from './admin-authorization.js';
 
@@ -19,6 +20,7 @@ const ACTIVITY_TYPES = [
   'email-change-cancelled',
   'email-changed',
   'social-identity-unlinked',
+  'google-identity-linked',
   'session-revoked',
   'sessions-revoked',
   'access-disabled',
@@ -67,6 +69,7 @@ interface EventRow {
   readonly type: ActivityType;
   readonly occurred_at: number;
   readonly actor_id: string;
+  readonly actor_realm: 'administrator' | 'reader';
   readonly metadata: string | null;
 }
 
@@ -106,10 +109,14 @@ export async function readAdminReaderActivity(input: {
   const cursorClause =
     cursor === undefined ? '' : 'AND (occurred_at < ? OR (occurred_at = ? AND id < ?))';
   const statement = input.db.prepare(
-    `SELECT id, type, occurred_at, actor_id, metadata
+    `SELECT id, type, occurred_at, actor_id, actor_realm, metadata
      FROM identity_event
      WHERE subject_realm = 'reader' AND subject_id = ?
-       AND actor_realm = 'administrator' AND result = 'success' AND version = 1
+        AND result = 'success' AND version = 1
+        AND (
+          actor_realm = 'administrator'
+          OR (type = 'google-identity-linked' AND actor_realm = 'reader' AND actor_id = subject_id)
+        )
        AND type IN (${placeholders})
        ${cursorClause}
      ORDER BY occurred_at DESC, id DESC
@@ -130,7 +137,7 @@ export async function readAdminReaderActivity(input: {
         id: row.id,
         type: row.type,
         occurredAt: new Date(row.occurred_at).toISOString(),
-        actor: { id: row.actor_id, realm: 'administrator' },
+        actor: { id: row.actor_id, realm: row.actor_realm },
         metadata: safeActivityMetadata(row.type, row.metadata),
       })),
       nextCursor:
@@ -150,6 +157,10 @@ function safeActivityMetadata(
     const metadata: unknown = JSON.parse(serialized);
     if (type === 'social-identity-unlinked') {
       const parsed = SocialIdentityUnlinkedMetadataSchema.safeParse(metadata);
+      return parsed.success ? parsed.data : null;
+    }
+    if (type === 'google-identity-linked') {
+      const parsed = GoogleIdentityLinkedMetadataSchema.safeParse(metadata);
       return parsed.success ? parsed.data : null;
     }
     if (type === 'access-disabled') {

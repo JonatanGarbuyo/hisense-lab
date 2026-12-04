@@ -202,6 +202,7 @@ beforeEach(async () => {
     workerEnv.DB.prepare('DELETE FROM "admin_user"'),
     workerEnv.DB.prepare('DELETE FROM "admin_bootstrap_attempt"'),
     workerEnv.DB.prepare('DELETE FROM "admin_bootstrap_guard"'),
+    workerEnv.DB.prepare('DELETE FROM identity_event'),
     workerEnv.DB.prepare('DELETE FROM reader_google_login_attempt'),
     workerEnv.DB.prepare('DELETE FROM identity_reservation'),
     workerEnv.DB.prepare('DELETE FROM session'),
@@ -278,6 +279,33 @@ describe('Google Reader login HTTP contract', () => {
     expect(storedDates?.account_updated_at).toBeLessThan(2_000_000_000);
     if (storedDates === null) throw new Error('Expected Google signup timestamp rows.');
     await expectAdminReaderDate(storedDates.user_id, storedDates.association_id, Date.now());
+    const signupEvent = await workerEnv.DB.prepare(
+      `SELECT type, actor_realm, actor_id, subject_id, metadata
+       FROM identity_event WHERE subject_id = ? AND type = 'google-identity-linked'`,
+    )
+      .bind(storedDates.user_id)
+      .first<{
+        type: string;
+        actor_realm: string;
+        actor_id: string;
+        subject_id: string;
+        metadata: string;
+      }>();
+    expect(signupEvent).toMatchObject({
+      type: 'google-identity-linked',
+      actor_realm: 'reader',
+      actor_id: storedDates.user_id,
+      subject_id: storedDates.user_id,
+      metadata: '{"provider":"google","mode":"signup"}',
+    });
+    expect(
+      await workerEnv.DB.prepare(
+        `SELECT COUNT(*) AS total FROM identity_event
+         WHERE subject_id = ? AND type = 'google-identity-linked'`,
+      )
+        .bind(storedDates.user_id)
+        .first<{ total: number }>(),
+    ).toEqual({ total: 1 });
   });
 
   it('does not create an account when public registration is disabled', async () => {
@@ -322,6 +350,14 @@ describe('Google Reader login HTTP contract', () => {
         .bind('different-google-subject')
         .first(),
     ).toBeNull();
+    expect(
+      await workerEnv.DB.prepare(
+        `SELECT COUNT(*) AS total FROM identity_event
+         WHERE subject_id = ? AND type = 'google-identity-linked'`,
+      )
+        .bind(readerId)
+        .first<{ total: number }>(),
+    ).toEqual({ total: 0 });
   });
 
   it('automatically links an authoritative verified Google email to the same eligible Reader', async () => {
@@ -377,6 +413,28 @@ describe('Google Reader login HTTP contract', () => {
     expect(linkedAt?.user_created_at).toBeLessThan(2_000_000_000);
     expect(linkedAt?.user_updated_at).toBeLessThan(2_000_000_000);
     await expectAdminReaderDate(readerId, linkedAt?.association_id ?? '', Date.now());
+    expect(
+      await workerEnv.DB.prepare(
+        `SELECT metadata FROM identity_event WHERE subject_id = ? AND type = 'google-identity-linked'`,
+      )
+        .bind(readerId)
+        .all<{ metadata: string }>(),
+    ).toMatchObject({ results: [{ metadata: '{"provider":"google","mode":"auto-link"}' }] });
+    const loginAgain = await issueNonce();
+    const existingCredential = await signedGoogleCredential({
+      nonce: loginAgain.nonce,
+      subject: 'auto-link-google-subject',
+      email,
+    });
+    expect((await submitGoogleCredential(loginAgain, existingCredential)).status).toBe(200);
+    expect(
+      await workerEnv.DB.prepare(
+        `SELECT COUNT(*) AS total FROM identity_event
+         WHERE subject_id = ? AND type = 'google-identity-linked'`,
+      )
+        .bind(readerId)
+        .first<{ total: number }>(),
+    ).toEqual({ total: 1 });
   });
 
   it('requires a token-validated hosted domain to auto-link a Workspace mailbox', async () => {
@@ -595,6 +653,14 @@ describe('Google Reader login HTTP contract', () => {
         .bind('concurrent-auto-link-subject')
         .first<{ user_id: string }>(),
     ).toEqual({ user_id: readerId });
+    expect(
+      await workerEnv.DB.prepare(
+        `SELECT COUNT(*) AS total FROM identity_event
+         WHERE subject_id = ? AND type = 'google-identity-linked'`,
+      )
+        .bind(readerId)
+        .first<{ total: number }>(),
+    ).toEqual({ total: 1 });
   });
 
   it('does not claim an email held by an active Identity Reservation', async () => {

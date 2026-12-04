@@ -2453,6 +2453,7 @@
               "email-change-cancelled",
               "email-changed",
               "social-identity-unlinked",
+              "google-identity-linked",
               "session-revoked",
               "sessions-revoked",
               "access-disabled",
@@ -2476,7 +2477,8 @@
               "realm": {
                 "type": "string",
                 "enum": [
-                  "administrator"
+                  "administrator",
+                  "reader"
                 ]
               }
             },
@@ -2489,6 +2491,9 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/SocialIdentityUnlinkedMetadata"
+              },
+              {
+                "$ref": "#/components/schemas/GoogleIdentityLinkedMetadata"
               },
               {
                 "$ref": "#/components/schemas/ReaderAccessDisabledMetadata"
@@ -2550,6 +2555,29 @@
           "revision"
         ],
         "additionalProperties": false
+      },
+      "GoogleIdentityLinkedMetadata": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "google"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "signup",
+              "auto-link",
+              "explicit"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "mode"
+        ]
       },
       "ReaderAccessDisabledMetadata": {
         "type": "object",

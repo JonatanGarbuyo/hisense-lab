@@ -498,6 +498,13 @@ export const SocialIdentityUnlinkedMetadataSchema = z
   .openapi('SocialIdentityUnlinkedMetadata');
 export type SocialIdentityUnlinkedMetadata = z.infer<typeof SocialIdentityUnlinkedMetadataSchema>;
 
+export const GoogleIdentityLinkedMetadataSchema = z
+  .object({
+    provider: z.literal('google'),
+    mode: z.enum(['signup', 'auto-link', 'explicit']),
+  })
+  .openapi('GoogleIdentityLinkedMetadata');
+
 export const AdminAuditMetadataSchema = z
   .object({
     operation: z.enum(['create', 'resend', 'cancel', 'force-email-verification']).optional(),
@@ -1036,6 +1043,7 @@ export const AdminReaderActivityEventSchema = z
       'email-change-cancelled',
       'email-changed',
       'social-identity-unlinked',
+      'google-identity-linked',
       'session-revoked',
       'sessions-revoked',
       'access-disabled',
@@ -1046,10 +1054,11 @@ export const AdminReaderActivityEventSchema = z
       'deletion-cancelled',
     ]),
     occurredAt: z.iso.datetime(),
-    actor: z.object({ id: z.string(), realm: z.literal('administrator') }),
+    actor: z.object({ id: z.string(), realm: z.enum(['administrator', 'reader']) }),
     metadata: z
       .union([
         SocialIdentityUnlinkedMetadataSchema,
+        GoogleIdentityLinkedMetadataSchema,
         ReaderAccessDisabledMetadataSchema,
         ReaderDeletionRequestedMetadataSchema,
         ReaderEmailChangedMetadataSchema,

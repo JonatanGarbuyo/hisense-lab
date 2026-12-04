@@ -64,6 +64,7 @@ export interface GetAdminUserInput {
   readonly emailPasswordEnabled: boolean;
   readonly requireEmailVerification: boolean;
   readonly socialProviders: readonly SocialProvider[];
+  readonly googleLoginEnabled: boolean;
 }
 
 export interface AdminUserReaderInput {
@@ -74,6 +75,7 @@ export interface AdminUserReaderInput {
   readonly emailPasswordEnabled: boolean;
   readonly requireEmailVerification: boolean;
   readonly socialProviders: readonly SocialProvider[];
+  readonly googleLoginEnabled: boolean;
 }
 
 export type AdminReadOutcome<T> =
@@ -131,6 +133,7 @@ export function createAdminUserReader(input: AdminUserReaderInput): AdminUserRea
         emailPasswordEnabled: input.emailPasswordEnabled,
         requireEmailVerification: input.requireEmailVerification,
         socialProviders: input.socialProviders,
+        googleLoginEnabled: input.googleLoginEnabled,
       });
       return detail === null ? { kind: 'not-found' } : { kind: 'allowed', value: detail };
     },
@@ -240,14 +243,26 @@ export async function getAdminUserById(
       {
         associationId: method.id,
         provider: method.providerId,
-        providerDisplayName: input.socialProviders.includes(method.providerId)
-          ? SOCIAL_PROVIDER_DISPLAY_NAMES[method.providerId]
-          : 'Social provider',
+        providerDisplayName: SOCIAL_PROVIDER_DISPLAY_NAMES[method.providerId],
         linkedAt: method.createdAt.toISOString(),
-        state: 'unavailable',
+        state:
+          method.providerId === 'google'
+            ? input.googleLoginEnabled
+              ? 'available'
+              : 'unavailable'
+            : input.socialProviders.includes(method.providerId)
+              ? 'available'
+              : 'unavailable',
       },
     ];
   });
+  if (
+    input.googleLoginEnabled &&
+    row.emailVerified &&
+    socialIdentities.some((identity) => identity.provider === 'google')
+  ) {
+    methods.push({ type: 'social', provider: 'google' });
+  }
   const legacy = toAdminUser(row);
   const state = row.accessState === 'disabled' ? 'disabled' : 'active';
   const deletionRequest = deletionRows[0];

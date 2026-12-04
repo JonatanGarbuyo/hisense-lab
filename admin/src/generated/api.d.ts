@@ -1947,15 +1947,15 @@ export interface components {
         AdminReaderActivityEvent: {
             id: string;
             /** @enum {string} */
-            type: "email-verified" | "email-verification-requested" | "password-recovery-requested" | "email-change-requested" | "email-change-cancelled" | "email-changed" | "social-identity-unlinked" | "session-revoked" | "sessions-revoked" | "access-disabled" | "access-rehabilitated" | "deletion-requested" | "deletion-approved" | "deletion-rejected" | "deletion-cancelled";
+            type: "email-verified" | "email-verification-requested" | "password-recovery-requested" | "email-change-requested" | "email-change-cancelled" | "email-changed" | "social-identity-unlinked" | "google-identity-linked" | "session-revoked" | "sessions-revoked" | "access-disabled" | "access-rehabilitated" | "deletion-requested" | "deletion-approved" | "deletion-rejected" | "deletion-cancelled";
             /** Format: date-time */
             occurredAt: string;
             actor: {
                 id: string;
                 /** @enum {string} */
-                realm: "administrator";
+                realm: "administrator" | "reader";
             };
-            metadata: components["schemas"]["SocialIdentityUnlinkedMetadata"] | components["schemas"]["ReaderAccessDisabledMetadata"] | components["schemas"]["ReaderDeletionRequestedMetadata"] | components["schemas"]["ReaderEmailChangedMetadata"] | components["schemas"]["ReaderSessionRevokedMetadata"] | components["schemas"]["ReaderSessionsRevokedMetadata"] | null;
+            metadata: components["schemas"]["SocialIdentityUnlinkedMetadata"] | components["schemas"]["GoogleIdentityLinkedMetadata"] | components["schemas"]["ReaderAccessDisabledMetadata"] | components["schemas"]["ReaderDeletionRequestedMetadata"] | components["schemas"]["ReaderEmailChangedMetadata"] | components["schemas"]["ReaderSessionRevokedMetadata"] | components["schemas"]["ReaderSessionsRevokedMetadata"] | null;
         };
         SocialIdentityUnlinkedMetadata: {
             associationId: string;
@@ -1963,6 +1963,12 @@ export interface components {
             provider: "google" | "facebook";
             revision: number;
             revokedSessionCount?: number;
+        };
+        GoogleIdentityLinkedMetadata: {
+            /** @enum {string} */
+            provider: "google";
+            /** @enum {string} */
+            mode: "signup" | "auto-link" | "explicit";
         };
         ReaderAccessDisabledMetadata: {
             revision: number;

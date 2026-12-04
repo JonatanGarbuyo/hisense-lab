@@ -216,6 +216,7 @@ export async function unlinkReaderSocialIdentity(input: {
   requestId: string;
   emailPasswordEnabled: boolean;
   requireEmailVerification: boolean;
+  googleLoginEnabled: boolean;
 }): Promise<SocialIdentityUnlinkOutcome> {
   let authorized;
   try {
@@ -357,10 +358,14 @@ export async function unlinkReaderSocialIdentity(input: {
         .all<{ id: string; provider_id: string; password: string | null }>();
       const usable = accounts.results.some(
         (account) =>
-          account.provider_id === 'credential' &&
-          account.password !== null &&
-          input.emailPasswordEnabled &&
-          (!input.requireEmailVerification || target.email_verified === 1),
+          (account.provider_id === 'credential' &&
+            account.password !== null &&
+            input.emailPasswordEnabled &&
+            (!input.requireEmailVerification || target.email_verified === 1)) ||
+          (account.id !== input.associationId &&
+            account.provider_id === 'google' &&
+            input.googleLoginEnabled &&
+            target.email_verified === 1),
       );
       if (!usable)
         return await failure({
