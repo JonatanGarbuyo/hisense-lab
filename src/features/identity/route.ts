@@ -756,9 +756,9 @@ export const googleLoginRoute = createRoute({
   method: 'post',
   path: '/auth/google/login',
   operationId: 'loginReaderWithGoogle',
-  summary: 'Sign in a linked Reader with a Google Identity Services credential',
+  summary: 'Sign in or register a Reader with a Google Identity Services credential',
   description:
-    'Validates a Google ID token and its browser-bound one-use nonce, then authenticates only an eligible Reader already linked by Google sub. It never creates or links identities.',
+    'Validates a Google ID token and its browser-bound one-use nonce. An eligible linked Reader signs in by Google sub; otherwise a new Reader may be created only when public registration is enabled and Google verified the email. Email collisions are never auto-linked. Non-authoritative mailboxes require local verification before access.',
   tags: ['identity'],
   request: {
     body: { content: { 'application/json': { schema: GoogleLoginRequestSchema } } },

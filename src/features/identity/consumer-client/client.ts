@@ -643,6 +643,24 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
         if (response.data === undefined) {
           throw toClientError(response.error, response.response.status, 'signing in with Google');
         }
+        if (response.data.kind === 'verification-required') {
+          throw new ConsumerClientError(
+            'google-email-verification-required',
+            'Check your email and verify the address before signing in with Google.',
+          );
+        }
+        if (response.data.kind === 'account-exists') {
+          throw new ConsumerClientError(
+            'google-account-not-linked',
+            'If you already have an account for this address, sign in with your usual method.',
+          );
+        }
+        if (response.data.kind === 'registration-disabled') {
+          throw new ConsumerClientError(
+            'google-registration-disabled',
+            'New accounts are not currently accepted. Sign in if you already have an account.',
+          );
+        }
         if (attemptGeneration !== generation) {
           throw new ConsumerClientError(
             'unauthenticated',

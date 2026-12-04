@@ -328,17 +328,25 @@ export default {
     // this harness injection does not become a production CSP exception.
     await context.route('**/*', async (route) => {
       if (new URL(route.request().url()).pathname === '/__fixture/google-credential') {
-        const input = route.request().postDataJSON() as { nonce?: unknown };
+        const input = route.request().postDataJSON() as {
+          nonce?: unknown;
+          email?: unknown;
+          subject?: unknown;
+        };
         assert(
           typeof input.nonce === 'string',
           'fake GIS requests a nonce-bound fixture credential',
         );
         const now = Math.floor(Date.now() / 1_000);
-        const credential = await new SignJWT({ nonce: input.nonce, email })
+        const credential = await new SignJWT({
+          nonce: input.nonce,
+          email: typeof input.email === 'string' ? input.email : email,
+          email_verified: true,
+        })
           .setProtectedHeader({ alg: 'RS256', kid: 'browser-fixture-key' })
           .setIssuer('https://accounts.google.com')
           .setAudience(FIXTURE_GOOGLE_CLIENT_ID)
-          .setSubject(FIXTURE_GOOGLE_SUBJECT)
+          .setSubject(typeof input.subject === 'string' ? input.subject : FIXTURE_GOOGLE_SUBJECT)
           .setIssuedAt(now)
           .setExpirationTime(now + 300)
           .sign(googleKeyPair.privateKey);
@@ -444,7 +452,12 @@ export default {
       'enabled Google Client ID is published in auth config',
     );
 
-    const runFakeGisEntryPoint = async (entryPoint: 'button' | 'one-tap'): Promise<void> => {
+    const runFakeGisEntryPoint = async (
+      entryPoint: 'button' | 'one-tap',
+      credentialEmail = email,
+      credentialSubject = FIXTURE_GOOGLE_SUBJECT,
+      shouldKeepExistingReader = true,
+    ): Promise<void> => {
       let result: unknown;
       try {
         result = await browserJson(
@@ -457,14 +470,14 @@ export default {
               async renderButton() {
                 const response = await fetch('/__fixture/google-credential', {
                   method: 'POST', headers: { 'content-type': 'application/json' },
-                  body: JSON.stringify({ nonce: this.nonce }),
+                  body: JSON.stringify({ nonce: this.nonce, email: ${JSON.stringify(credentialEmail)}, subject: ${JSON.stringify(credentialSubject)} }),
                 });
                 this.callback(await response.json());
               },
               async prompt() {
                 const response = await fetch('/__fixture/google-credential', {
                   method: 'POST', headers: { 'content-type': 'application/json' },
-                  body: JSON.stringify({ nonce: this.nonce }),
+                  body: JSON.stringify({ nonce: this.nonce, email: ${JSON.stringify(credentialEmail)}, subject: ${JSON.stringify(credentialSubject)} }),
                 });
                 this.callback(await response.json());
               },
@@ -492,7 +505,14 @@ export default {
       }
       const googleState = asRecord(result);
       assert(googleState !== null, `${entryPoint} receives Reader State`);
-      assert(googleState.subject === loginRecord.subject, `${entryPoint} keeps the linked Reader`);
+      assert(
+        shouldKeepExistingReader
+          ? googleState.subject === loginRecord.subject
+          : googleState.subject !== loginRecord.subject,
+        shouldKeepExistingReader
+          ? `${entryPoint} keeps the linked Reader`
+          : `${entryPoint} creates a distinct Gmail Reader`,
+      );
       assert(
         googleState.sessionStatus === 'authenticated',
         `${entryPoint} confirms Reader session`,
@@ -500,6 +520,66 @@ export default {
     };
     await runFakeGisEntryPoint('button');
     await runFakeGisEntryPoint('one-tap');
+    await runFakeGisEntryPoint(
+      'button',
+      'browser-new-reader@gmail.com',
+      'browser-new-reader-google-subject',
+      false,
+    );
+    const untrustedMailboxOutcome = await browserJson(
+      page,
+      `
+        return await (async () => {
+          await window.__consumer.logout();
+          return await new Promise((resolve, reject) => {
+            const sdk = {
+              initialize(options) { this.callback = options.callback; this.nonce = options.nonce; },
+              async renderButton() {
+                const response = await fetch('/__fixture/google-credential', {
+                  method: 'POST', headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ nonce: this.nonce, email: 'browser-external@example.test', subject: 'browser-external-google-subject' }),
+                });
+                this.callback(await response.json());
+              },
+              prompt() {},
+            };
+            void ConsumerClient.initializeGoogleIdentityLogin({
+              client: window.__consumer,
+              sdk,
+              clientId: ${JSON.stringify(FIXTURE_GOOGLE_CLIENT_ID)},
+              onAuthenticated: (state) => resolve({ state }),
+              onError: (error) => resolve({ code: error.code, message: error.message }),
+            }).then((login) => login.renderButton({})).catch(reject);
+          });
+        })()
+      `,
+    );
+    assert(
+      asRecord(untrustedMailboxOutcome)?.code === 'google-email-verification-required',
+      `non-authoritative Google mailbox produces an actionable verification outcome (${JSON.stringify(untrustedMailboxOutcome)})`,
+    );
+    const externalMailResponse = await http('/__fixture/verification-mail');
+    const externalMail = asRecord(await externalMailResponse.json());
+    assert(
+      externalMailResponse.ok && typeof externalMail?.token === 'string',
+      'local verification email is captured',
+    );
+    const externalVerified = await browserJson(
+      page,
+      outcomeOf(`client.verifyEmail(${JSON.stringify(externalMail.token)})`),
+    );
+    assert(
+      asRecord(externalVerified)?.ok === true,
+      'external Google mailbox can complete local verification',
+    );
+    const restoredGoogleFixture = await browserJson(
+      page,
+      outcomeOf(`client.login({ email: '${email}', password: '${password}' })`),
+    );
+    assert(
+      asRecord(restoredGoogleFixture)?.ok === true,
+      'existing Reader remains usable after signup',
+    );
 
     phase = 'valid Reader State navigation performs zero identity calls';
     tracker.reset();

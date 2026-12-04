@@ -1,6 +1,11 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
-import type { GoogleLoginNonce, GoogleLoginResult } from './contract.js';
+import { z } from 'zod';
+import {
+  GoogleLoginResultSchema,
+  type GoogleLoginNonce,
+  type GoogleLoginResult,
+} from './contract.js';
 
 export const GOOGLE_LOGIN_NONCE_LIFETIME_SECONDS = 300;
 export const GOOGLE_LOGIN_BROWSER_COOKIE = 'reader_google_login_browser';
@@ -13,6 +18,9 @@ const GOOGLE_JWKS = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth
 export interface VerifiedGoogleCredential {
   readonly subject: string;
   readonly nonce: string;
+  readonly email: string | null;
+  readonly emailVerified: boolean;
+  readonly hostedDomain: string | null;
 }
 
 export type GoogleCredentialVerification =
@@ -43,9 +51,19 @@ export async function verifyGoogleCredential(
     }
     const nowSeconds = Math.floor(Date.now() / 1_000);
     if (payload.iat > nowSeconds + 5 || payload.exp <= nowSeconds) return { kind: 'invalid' };
+    const parsedEmail =
+      typeof payload.email === 'string' && payload.email.length <= 254
+        ? z.email().max(254).safeParse(payload.email.trim())
+        : null;
     return {
       kind: 'success',
-      credential: { subject: payload.sub, nonce: payload.nonce },
+      credential: {
+        subject: payload.sub,
+        nonce: payload.nonce,
+        email: parsedEmail?.success === true ? parsedEmail.data.toLowerCase() : null,
+        emailVerified: payload.email_verified === true,
+        hostedDomain: typeof payload.hd === 'string' ? payload.hd.toLowerCase() : null,
+      },
     };
   } catch {
     return { kind: 'invalid' };
@@ -127,7 +145,10 @@ export async function completeGoogleLogin(input: {
   readonly clientId: string;
   readonly keyResolver?: JWTVerifyGetKey;
   readonly now?: number;
-  readonly issueReaderSession: (googleSubject: string, headers: Headers) => Promise<Response>;
+  readonly issueReaderSession: (
+    credential: VerifiedGoogleCredential,
+    headers: Headers,
+  ) => Promise<Response>;
   readonly headers: Headers;
 }): Promise<GoogleLoginOutcome> {
   if (!isGoogleBrowserBinding(input.browserBinding)) return { kind: 'invalid-credential' };
@@ -161,13 +182,26 @@ export async function completeGoogleLogin(input: {
 
   let session: Response;
   try {
-    session = await input.issueReaderSession(verification.credential.subject, input.headers);
+    session = await input.issueReaderSession(verification.credential, input.headers);
   } catch {
     return { kind: 'internal-error' };
   }
   if (session.status === 401) return { kind: 'invalid-credential' };
   if (!session.ok) return { kind: 'internal-error' };
+  const parsed = GoogleLoginResultSchema.safeParse(
+    await session
+      .clone()
+      .json()
+      .catch(() => null),
+  );
+  if (!parsed.success) return { kind: 'internal-error' };
+  const result = parsed.data;
+  if (result.kind === 'verification-required')
+    return { kind: 'success', value: result, cookies: [] };
+  if (result.kind === 'account-exists' || result.kind === 'registration-disabled') {
+    return { kind: 'success', value: result, cookies: [] };
+  }
   const cookies =
     typeof session.headers.getSetCookie === 'function' ? session.headers.getSetCookie() : [];
-  return { kind: 'success', value: { authenticated: true }, cookies };
+  return { kind: 'success', value: { kind: 'authenticated' }, cookies };
 }

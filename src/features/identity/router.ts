@@ -1430,12 +1430,31 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
         ? {}
         : { keyResolver: options.googleCredentialKeyResolver }),
       headers: c.req.raw.headers,
-      issueReaderSession: (subject, headers) =>
-        runtime.authentication().api.issueGoogleReaderSession({
-          body: { subject },
+      issueReaderSession: async (credential, headers) => {
+        const response = await runtime.authentication().api.issueGoogleReaderSession({
+          body: {
+            subject: credential.subject,
+            email: credential.email,
+            emailVerified: credential.emailVerified,
+            hostedDomain: credential.hostedDomain,
+          },
           headers,
           asResponse: true,
-        }),
+        });
+        const outcome = (await response
+          .clone()
+          .json()
+          .catch(() => null)) as { readonly kind?: string } | null;
+        if (response.ok && outcome?.kind === 'verification-required' && credential.email !== null) {
+          const delivery = await runtime.authentication().api.sendVerificationEmail({
+            body: { email: credential.email },
+            headers,
+            asResponse: true,
+          });
+          if (!delivery.ok) return new Response(null, { status: 500 });
+        }
+        return response;
+      },
     });
     if (result.kind === 'invalid-credential') {
       return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, 'no-store');

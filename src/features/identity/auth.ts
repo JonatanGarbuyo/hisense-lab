@@ -165,57 +165,172 @@ async function isLegacyAdministratorInReaderRealm(db: D1Database, email: string)
 export function createIdentityAuth(input: IdentityAuthInput) {
   return betterAuth({
     ...sharedOptions(input),
-    plugins: [googleReaderSessionPlugin(input.db)],
+    plugins: [googleReaderSessionPlugin(input.db, input.policy.registrationEnabled)],
   });
 }
 
-// This narrowly scoped server-only Better Auth capability re-resolves the
-// existing Google association from the verified `sub` before creating a
-// Reader session. `createAuthEndpoint.serverOnly` has no URL, is omitted from
-// Better Auth's HTTP router/OpenAPI, and gives the standard cookie helper its
-// real engine endpoint context. It is never added to the Administrator realm.
-function googleReaderSessionPlugin(db: D1Database) {
+// This narrowly scoped server-only Better Auth capability resolves the
+// existing Google association by verified `sub`, or atomically provisions an
+// eligible new Reader before creating a session. `createAuthEndpoint.serverOnly`
+// has no URL, is omitted from Better Auth's HTTP router/OpenAPI, and gives the
+// standard cookie helper its real engine endpoint context. It is never added
+// to the Administrator realm.
+function googleReaderSessionPlugin(db: D1Database, registrationEnabled: boolean) {
   return {
     id: 'google-reader-session-internal',
     endpoints: {
       issueGoogleReaderSession: createAuthEndpoint.serverOnly(
         {
           method: 'POST',
-          body: z.object({ subject: z.string().min(1).max(255) }).strict(),
+          body: z
+            .object({
+              subject: z.string().min(1).max(255),
+              email: z.email().max(254).nullable(),
+              emailVerified: z.boolean(),
+              hostedDomain: z.string().min(1).max(253).nullable(),
+            })
+            .strict(),
         },
         async (ctx) => {
           const associations = await db
             .prepare(
-              `SELECT reader.id AS id
+              `SELECT reader.id AS id,
+                      reader.role AS role,
+                      reader.email_verified AS emailVerified,
+                      COALESCE(access.state, 'active') AS accessState,
+                      EXISTS (
+                        SELECT 1 FROM reader_deletion_request AS deletion
+                        WHERE deletion.user_id = reader.id
+                          AND deletion.state IN ('pending_review', 'approved')
+                      ) AS deletionBlocked
                FROM account AS google_account
                JOIN "user" AS reader ON reader.id = google_account.user_id
                LEFT JOIN reader_access_state AS access ON access.user_id = reader.id
                WHERE google_account.provider_id = 'google'
-                 AND google_account.account_id = ?
-                 AND (reader.role IS NULL OR reader.role != 'admin')
-                 AND reader.email_verified = 1
-                 AND COALESCE(access.state, 'active') = 'active'
-                 AND NOT EXISTS (
-                   SELECT 1 FROM reader_deletion_request AS deletion
-                   WHERE deletion.user_id = reader.id
-                     AND deletion.state IN ('pending_review', 'approved')
-                 )
-               LIMIT 2`,
+                  AND google_account.account_id = ?
+                LIMIT 2`,
             )
             .bind(ctx.body.subject)
-            .all<{ id: string }>();
+            .all<{
+              id: string;
+              role: string | null;
+              emailVerified: number;
+              accessState: string;
+              deletionBlocked: number;
+            }>();
           const association = associations.results[0];
-          if (associations.results.length !== 1 || association === undefined) {
-            throw ctx.error('UNAUTHORIZED');
-          }
+          let identity;
+          if (associations.results.length > 1) throw ctx.error('UNAUTHORIZED');
+          if (association !== undefined) {
+            if (
+              association.role === 'admin' ||
+              association.emailVerified !== 1 ||
+              association.accessState !== 'active' ||
+              association.deletionBlocked !== 0
+            ) {
+              throw ctx.error('UNAUTHORIZED');
+            }
+            identity = await ctx.context.internalAdapter.findUserById(association.id);
+            if (!identity?.emailVerified) throw ctx.error('UNAUTHORIZED');
+          } else {
+            const email = ctx.body.email;
+            if (email === null || !ctx.body.emailVerified) throw ctx.error('UNAUTHORIZED');
+            if (!registrationEnabled) return ctx.json({ kind: 'registration-disabled' as const });
 
-          const identity = await ctx.context.internalAdapter.findUserById(association.id);
-          if (!identity?.emailVerified) {
-            throw ctx.error('UNAUTHORIZED');
+            const normalizedEmail = email.trim().toLowerCase();
+            const existing = await db
+              .prepare('SELECT 1 AS present FROM "user" WHERE lower(email) = ? LIMIT 1')
+              .bind(normalizedEmail)
+              .first<{ present: number }>();
+            const reservation = await db
+              .prepare(
+                `SELECT 1 AS present FROM identity_reservation
+                 WHERE kind = 'email' AND normalized_value = ? AND expires_at > ? LIMIT 1`,
+              )
+              .bind(normalizedEmail, Date.now())
+              .first<{ present: number }>();
+            if (existing !== null || reservation !== null) {
+              return ctx.json({ kind: 'account-exists' as const });
+            }
+
+            const now = Date.now();
+            const workflowId = crypto.randomUUID();
+            const userId = crypto.randomUUID();
+            const mailboxDomain = normalizedEmail.split('@').at(-1);
+            const authoritative =
+              mailboxDomain === 'gmail.com' ||
+              mailboxDomain === 'googlemail.com' ||
+              (ctx.body.hostedDomain !== null && ctx.body.hostedDomain === mailboxDomain);
+            const createdAt = new Date(now);
+            try {
+              await db.batch([
+                db.prepare('DELETE FROM identity_reservation WHERE expires_at <= ?').bind(now),
+                db
+                  .prepare(
+                    `INSERT INTO identity_reservation
+                     (id, kind, realm, normalized_value, subject_id, workflow_id, created_at, expires_at)
+                     VALUES (?, 'google-sub', 'reader', ?, ?, ?, ?, ?)`,
+                  )
+                  .bind(
+                    crypto.randomUUID(),
+                    ctx.body.subject,
+                    userId,
+                    workflowId,
+                    now,
+                    now + 15 * 60 * 1000,
+                  ),
+                db
+                  .prepare(
+                    `INSERT INTO "user"
+                     (id, name, email, email_verified, image, created_at, updated_at, role)
+                     VALUES (?, ?, ?, ?, NULL, ?, ?, NULL)`,
+                  )
+                  .bind(
+                    userId,
+                    normalizedEmail,
+                    normalizedEmail,
+                    authoritative ? 1 : 0,
+                    createdAt.getTime(),
+                    createdAt.getTime(),
+                  ),
+                db
+                  .prepare(
+                    `INSERT INTO account
+                     (id, account_id, provider_id, user_id, created_at, updated_at)
+                     VALUES (?, ?, 'google', ?, ?, ?)`,
+                  )
+                  .bind(
+                    crypto.randomUUID(),
+                    ctx.body.subject,
+                    userId,
+                    createdAt.getTime(),
+                    createdAt.getTime(),
+                  ),
+                db
+                  .prepare(
+                    `INSERT INTO identity_reservation
+                     (id, kind, realm, normalized_value, subject_id, workflow_id, created_at, expires_at)
+                     VALUES (?, 'email', 'reader', ?, ?, ?, ?, ?)`,
+                  )
+                  .bind(
+                    crypto.randomUUID(),
+                    normalizedEmail,
+                    userId,
+                    workflowId,
+                    now,
+                    now + 15 * 60 * 1000,
+                  ),
+              ]);
+            } catch {
+              return ctx.json({ kind: 'account-exists' as const });
+            }
+            identity = await ctx.context.internalAdapter.findUserById(userId);
+            if (identity === null) throw ctx.error('INTERNAL_SERVER_ERROR');
+            if (!authoritative) return ctx.json({ kind: 'verification-required' as const });
           }
           const session = await ctx.context.internalAdapter.createSession(identity.id);
           await setSessionCookie(ctx, { session, user: identity });
-          return ctx.json({ authenticated: true as const });
+          return ctx.json({ kind: 'authenticated' as const });
         },
       ),
     },

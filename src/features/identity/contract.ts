@@ -62,8 +62,12 @@ export const GoogleLoginRequestSchema = z
   .openapi('GoogleLoginRequest');
 
 export const GoogleLoginResultSchema = z
-  .object({ authenticated: z.literal(true) })
-  .strict()
+  .discriminatedUnion('kind', [
+    z.object({ kind: z.literal('authenticated') }).strict(),
+    z.object({ kind: z.literal('verification-required') }).strict(),
+    z.object({ kind: z.literal('account-exists') }).strict(),
+    z.object({ kind: z.literal('registration-disabled') }).strict(),
+  ])
   .openapi('GoogleLoginResult');
 
 export const AdminEffectivePasswordPolicySchema = z
