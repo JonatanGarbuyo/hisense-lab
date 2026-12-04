@@ -50,6 +50,7 @@ export type ProblemCode =
   | 'admin-email-conflict'
   | 'same-email'
   | 'email-conflict'
+  | 'google-identity-unavailable'
   | 'email-change-not-found'
   | 'active-deletion-request'
   | 'deletion-request-not-found'

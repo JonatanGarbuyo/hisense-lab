@@ -11,6 +11,7 @@ export {
   type AuthConfig,
   type ConsumerClient,
   type ConsumerClientOptions,
+  type ConsumerGoogleLinkResult,
   type ConsumerLoginInput,
   type ConsumerReaderState,
   type ConsumerRegisterInput,
@@ -18,9 +19,10 @@ export {
   type PasswordPolicyEvaluation,
   type PasswordPolicyRule,
 } from './client.js';
-export { initializeGoogleIdentityLogin } from './google-identity.js';
+export { initializeGoogleIdentityLink, initializeGoogleIdentityLogin } from './google-identity.js';
 export type {
   GoogleIdentityCredentialResponse,
+  GoogleIdentityLink,
   GoogleIdentityLogin,
   GoogleIdentitySdk,
 } from './google-identity.js';

@@ -77,6 +77,8 @@ export const CONSUMER_CORS_PATHS = [
   '/auth/login',
   '/auth/google/nonce',
   '/auth/google/login',
+  '/auth/google/link/nonce',
+  '/auth/google/link',
   '/auth/verify-email',
   '/auth/request-verification',
   '/auth/request-password-reset',

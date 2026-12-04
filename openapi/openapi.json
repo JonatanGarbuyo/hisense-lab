@@ -1094,6 +1094,79 @@
         ],
         "additionalProperties": false
       },
+      "GoogleLinkNonce": {
+        "type": "object",
+        "properties": {
+          "nonce": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 128
+          },
+          "expiresInSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          }
+        },
+        "required": [
+          "nonce",
+          "expiresInSeconds"
+        ],
+        "additionalProperties": false
+      },
+      "GoogleLinkNonceRequest": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "GoogleLinkResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "linked"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "already-linked"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "GoogleLinkRequest": {
+        "type": "object",
+        "properties": {
+          "credential": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192
+          }
+        },
+        "required": [
+          "credential"
+        ],
+        "additionalProperties": false
+      },
       "AdminEffectivePasswordPolicy": {
         "type": "object",
         "properties": {
@@ -4651,6 +4724,88 @@
           },
           "default": {
             "description": "Credential, nonce, authorization or session failure.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/google/link/nonce": {
+      "post": {
+        "operationId": "createGoogleLinkNonce",
+        "summary": "Create a one-time Google link intent for the current Reader session",
+        "description": "Requires a live Reader session. Creates a short-lived nonce bound to the same Reader, session and browser for an explicit Google identity-link confirmation.",
+        "tags": [
+          "identity"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleLinkNonceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The nonce to pass to Google Identity Services for explicit linking.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleLinkNonce"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Google linking is disabled, the Reader session is unavailable, or the request origin is not authorized.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/google/link": {
+      "post": {
+        "operationId": "linkReaderWithGoogle",
+        "summary": "Link a Google identity to the current Reader session",
+        "description": "Validates a Google ID token and the one-time intent created by the current Reader session. Adds the verified Google subject only to that same Reader and never changes the Reader email or another association.",
+        "tags": [
+          "identity"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleLinkRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The Google identity was linked to this Reader or was already linked to it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleLinkResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The Google credential, intent, Reader session or identity reservation is invalid.",
             "content": {
               "application/problem+json": {
                 "schema": {

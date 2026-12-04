@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { initializeGoogleIdentityLogin, type GoogleIdentitySdk } from './google-identity.js';
+import {
+  initializeGoogleIdentityLink,
+  initializeGoogleIdentityLogin,
+  type GoogleIdentitySdk,
+} from './google-identity.js';
 
 describe('Google Identity Services consumer adapter', () => {
   it('routes both the official button and One Tap through one callback and nonce', async () => {
@@ -44,5 +48,42 @@ describe('Google Identity Services consumer adapter', () => {
       ['one-tap-credential'],
     ]);
     expect(onError).toHaveBeenCalledTimes(2);
+  });
+
+  it('links explicitly only from the Google button callback and leaves One Tap unused', async () => {
+    let callback: Parameters<GoogleIdentitySdk['initialize']>[0]['callback'] | undefined;
+    const initialize = vi.fn((options: Parameters<GoogleIdentitySdk['initialize']>[0]) => {
+      callback = options.callback;
+    });
+    const prompt = vi.fn();
+    const sdk: GoogleIdentitySdk = {
+      initialize,
+      renderButton: vi.fn(() => callback?.({ credential: 'explicit-link-credential' })),
+      prompt,
+    };
+    const beginGoogleLink = vi.fn(() => Promise.resolve({ nonce: 'explicit-link-nonce' }));
+    const linkGoogleWithCredential = vi.fn(() => Promise.resolve({ kind: 'linked' as const }));
+    const onLinked = vi.fn();
+    const onError = vi.fn();
+    const link = await initializeGoogleIdentityLink({
+      client: { beginGoogleLink, linkGoogleWithCredential },
+      sdk,
+      clientId: '1234567890-fixture.apps.googleusercontent.com',
+      onLinked,
+      onError,
+    });
+
+    link.renderButton({});
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(beginGoogleLink).toHaveBeenCalledOnce();
+    expect(initialize).toHaveBeenCalledWith(
+      expect.objectContaining({ nonce: 'explicit-link-nonce' }),
+    );
+    expect(linkGoogleWithCredential).toHaveBeenCalledWith('explicit-link-credential');
+    expect(onLinked).toHaveBeenCalledWith({ kind: 'linked' });
+    expect(onError).not.toHaveBeenCalled();
+    expect(prompt).not.toHaveBeenCalled();
   });
 });

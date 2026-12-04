@@ -106,6 +106,13 @@ import {
   completeGoogleLogin,
   googleBrowserBindingCookie,
 } from './google-login.js';
+import {
+  GOOGLE_LINK_BROWSER_COOKIE,
+  clearGoogleLinkBrowserBindingCookie,
+  completeGoogleIdentityLink,
+  createGoogleLinkNonce,
+  googleLinkBrowserBindingCookie,
+} from './google-link.js';
 import type { JWTVerifyGetKey } from 'jose';
 import {
   readAdminPasswordPolicyHistory,
@@ -166,6 +173,8 @@ import {
   authConfigRoute,
   googleLoginNonceRoute,
   googleLoginRoute,
+  googleLinkNonceRoute,
+  googleLinkRoute,
   checkPasswordResetRoute,
   consumerJwksRoute,
   readerStateRoute,
@@ -592,6 +601,22 @@ function cookieValue(headers: Headers, name: string): string | undefined {
     return part.slice(separator + 1).trim();
   }
   return undefined;
+}
+
+async function readerSessionBinding(
+  runtime: IdentityRuntime,
+  headers: Headers,
+  requestId: string,
+): Promise<{ readonly readerId: string; readonly sessionId: string } | null> {
+  const context = await runtime.resolveSessionContext(headers, requestId);
+  if (context === null) return null;
+  const current = await runtime.authentication().api.getSession({
+    headers,
+    query: { disableCookieCache: true },
+  });
+  return current !== null && current.user.id === context.user.id
+    ? { readerId: context.user.id, sessionId: current.session.id }
+    : null;
 }
 
 // Identity feature router (vertical slice, ADR-0002). Contract-bearing
@@ -1471,6 +1496,101 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       { append: true },
     );
     return c.json(result.value, 200, { 'Cache-Control': 'no-store' });
+  });
+
+  router.openapi(googleLinkNonceRoute, async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const runtime = requestIdentityRuntime(c, override);
+    if (!runtime.authPolicy.googleLogin.enabled) {
+      return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
+    }
+    const rejected = guardCookieMutation(c, runtime, 'private, no-store');
+    if (rejected !== null) return rejected;
+    let session: Awaited<ReturnType<typeof readerSessionBinding>>;
+    try {
+      session = await readerSessionBinding(runtime, c.req.raw.headers, c.get('requestId'));
+    } catch {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+    }
+    if (session === null) {
+      return problem(c, 401, 'unauthenticated', 'Unauthenticated', undefined, 'no-store');
+    }
+    const outcome = await createGoogleLinkNonce({
+      db: c.env.DB,
+      readerId: session.readerId,
+      sessionId: session.sessionId,
+    });
+    if (outcome.kind === 'unauthenticated') {
+      return problem(c, 401, 'unauthenticated', 'Unauthenticated', undefined, 'no-store');
+    }
+    if (outcome.kind === 'internal-error') {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+    }
+    c.header(
+      'Set-Cookie',
+      googleLinkBrowserBindingCookie(
+        outcome.browserBinding,
+        new URL(c.req.url).protocol === 'https:',
+      ),
+      { append: true },
+    );
+    return c.json(outcome.value, 200, { 'Cache-Control': 'private, no-store' });
+  });
+
+  router.openapi(googleLinkRoute, async (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    const runtime = requestIdentityRuntime(c, override);
+    const googleLogin = runtime.authPolicy.googleLogin;
+    if (!googleLogin.enabled) {
+      return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
+    }
+    const rejected = guardCookieMutation(c, runtime, 'private, no-store');
+    if (rejected !== null) return rejected;
+    let session: Awaited<ReturnType<typeof readerSessionBinding>>;
+    try {
+      session = await readerSessionBinding(runtime, c.req.raw.headers, c.get('requestId'));
+    } catch {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+    }
+    if (session === null) {
+      return problem(c, 401, 'unauthenticated', 'Unauthenticated', undefined, 'no-store');
+    }
+    const result = await completeGoogleIdentityLink({
+      db: c.env.DB,
+      credential: c.req.valid('json').credential,
+      browserBinding: cookieValue(c.req.raw.headers, GOOGLE_LINK_BROWSER_COOKIE),
+      readerId: session.readerId,
+      sessionId: session.sessionId,
+      clientId: googleLogin.clientId,
+      ...(options.googleCredentialKeyResolver === undefined
+        ? {}
+        : { keyResolver: options.googleCredentialKeyResolver }),
+    });
+    c.header(
+      'Set-Cookie',
+      clearGoogleLinkBrowserBindingCookie(new URL(c.req.url).protocol === 'https:'),
+      { append: true },
+    );
+    if (result.kind === 'invalid-credential') {
+      return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, 'no-store');
+    }
+    if (result.kind === 'unauthenticated') {
+      return problem(c, 401, 'unauthenticated', 'Unauthenticated', undefined, 'no-store');
+    }
+    if (result.kind === 'identity-unavailable') {
+      return problem(
+        c,
+        409,
+        'google-identity-unavailable',
+        'Conflict',
+        'This Google identity cannot be linked to this Reader.',
+        'no-store',
+      );
+    }
+    if (result.kind === 'internal-error') {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+    }
+    return c.json(result.value, 200, { 'Cache-Control': 'private, no-store' });
   });
 
   router.openapi(adminEffectivePasswordPolicyRoute, async (c) => {

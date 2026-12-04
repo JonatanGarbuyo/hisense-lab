@@ -96,6 +96,7 @@ export {
   type AuthConfig,
   type ConsumerClient,
   type ConsumerClientOptions,
+  type ConsumerGoogleLinkResult,
   type ConsumerLoginInput,
   type ConsumerReaderState,
   type ConsumerRegisterInput,
