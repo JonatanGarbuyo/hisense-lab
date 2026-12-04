@@ -2027,8 +2027,41 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.goto(`${base}/admin/`);
     await page.getByText('1 solicitud pendiente', { exact: true }).waitFor();
-    await page.getByRole('link', { name: 'Abrir bandeja de solicitudes', exact: true }).click();
+    const usersNavigationItem = page
+      .locator('[data-slot="sidebar-menu-item"]')
+      .filter({ has: page.getByRole('link', { name: 'Usuarios', exact: true }) });
+    const deletionInboxMenuLink = usersNavigationItem.getByRole('link', {
+      name: 'Solicitudes de eliminación',
+      exact: true,
+    });
+    assert(
+      (await deletionInboxMenuLink.count()) === 1,
+      'deletion inbox navigation is nested under Users',
+    );
+    assert(
+      (await page
+        .getByRole('link', { name: 'Abrir bandeja de solicitudes', exact: true })
+        .count()) === 1,
+      'Home retains its deletion inbox entry point',
+    );
+    const usersMenuLink = page.getByRole('link', { name: 'Usuarios', exact: true });
+    await usersMenuLink.focus();
+    await page.keyboard.press('Tab');
+    assert(
+      await page.evaluate<boolean>(
+        `document.activeElement?.getAttribute('href') === '/admin/users/deletion-requests'`,
+      ),
+      'keyboard tab order moves from Users to its deletion inbox item',
+    );
+    await page.keyboard.press('Enter');
     await page.getByText('qa-list-00@example.com', { exact: true }).waitFor();
+    await page.reload();
+    await page.getByText('qa-list-00@example.com', { exact: true }).waitFor();
+    assert(
+      (await page.locator('[data-slot="sidebar-menu-sub-button"]').getAttribute('aria-current')) ===
+        'page',
+      'deletion inbox navigation remains selected on its route',
+    );
     await page.getByText('Pendiente de revisión', { exact: true }).waitFor();
     assert(
       !(await page.locator('body').innerText()).includes('private inbox request note'),
@@ -2036,14 +2069,41 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.getByRole('link', { name: 'Revisar solicitud', exact: true }).click();
     await page.getByRole('heading', { name: 'Detalle de usuario', exact: true }).waitFor();
+    assert(
+      new URL(page.url()).searchParams.get('tab') === 'lifecycle' &&
+        new URL(page.url()).searchParams.get('focus') === 'deletion-request',
+      'review link directly selects the deletion request lifecycle target',
+    );
+    await page.waitForFunction(`document.activeElement?.id === 'deletion-request-focus'`);
+    assert(
+      (await page
+        .getByRole('tab', { name: 'Ciclo de vida', exact: true })
+        .getAttribute('aria-selected')) === 'true',
+      'review opens the lifecycle tab with focus on the deletion request',
+    );
     await sql(
       `UPDATE reader_deletion_request
        SET state = 'approved', revision = 2, decision_note = 'private decision fixture'
        WHERE id = 'admin-inbox-pending-fixture'`,
     );
+    await page.reload();
+    await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).waitFor();
+    await page.waitForFunction(`document.activeElement?.id === 'deletion-request-focus'`);
+    assert(
+      (await page
+        .getByRole('tab', { name: 'Ciclo de vida', exact: true })
+        .getAttribute('aria-selected')) === 'true',
+      'deletion lifecycle tab is restored after a detail reload',
+    );
     await page
       .getByRole('link', { name: 'Volver a solicitudes de eliminación', exact: true })
       .click();
+    assert(
+      new URL(page.url()).pathname.endsWith('/users/deletion-requests') &&
+        new URL(page.url()).searchParams.get('state') === 'pending_review' &&
+        new URL(page.url()).searchParams.get('offset') === '0',
+      'return from the review preserves inbox state and pagination filters',
+    );
     await page.getByText('0 solicitudes pendientes de revisión', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Aprobadas', exact: true }).click();
     await page.getByText('qa-list-01@example.com', { exact: true }).waitFor();
@@ -2052,6 +2112,18 @@ export async function runAdminBrowserTest(): Promise<void> {
     assert(
       !(await page.locator('body').innerText()).includes('private approved decision note'),
       'approved decision notes are absent from the separate inbox view',
+    );
+    await page.getByRole('link', { name: 'Revisar solicitud', exact: true }).first().click();
+    await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).waitFor();
+    await page.reload();
+    await page.waitForFunction(`document.activeElement?.id === 'deletion-request-focus'`);
+    await page
+      .getByRole('link', { name: 'Volver a solicitudes de eliminación', exact: true })
+      .click();
+    assert(
+      new URL(page.url()).searchParams.get('state') === 'approved' &&
+        new URL(page.url()).searchParams.get('offset') === '0',
+      'approved inbox filter is preserved when returning from a reloaded review',
     );
     const usersListResponse = page.waitForResponse(
       (response) =>
@@ -2179,6 +2251,12 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByText('Sin solicitud activa', { exact: true }).waitFor();
     await page.getByText('Acceso efectivo', { exact: true }).waitFor();
     await page.locator('dd').filter({ hasText: 'Permitido' }).waitFor();
+    assert(
+      !(await page.locator('body').innerText()).includes(
+        'La verificación del correo, el estado de cuenta y el acceso efectivo son datos distintos.',
+      ),
+      'generic account-state clarification is removed while labels and values remain',
+    );
     await page
       .getByText(/no garantiza que el usuario pueda iniciar sesión/i, { exact: false })
       .waitFor();
@@ -4114,6 +4192,10 @@ export async function runAdminBrowserTest(): Promise<void> {
     }).join(',');
     await sql(
       `INSERT INTO identity_event (id, version, type, occurred_at, actor_realm, actor_id, subject_realm, subject_id, result, request_id, problem_code, metadata) VALUES ${activityValues}`,
+    );
+    assert(
+      new URL(page.url()).pathname === `/admin/users/${encodeURIComponent(regularDetailId)}`,
+      'selecting lifecycle tabs preserves the existing Reader detail URL',
     );
     await page.reload();
     phase = 'regular Reader activity detail reload';
