@@ -233,6 +233,260 @@ describe('Google Reader login HTTP contract', () => {
     ).toBeNull();
   });
 
+  it('automatically links an authoritative verified Google email to the same eligible Reader', async () => {
+    const email = 'auto-link.reader@gmail.com';
+    await workerEnv.DB.prepare('UPDATE "user" SET email = ? WHERE id = ?')
+      .bind(email, readerId)
+      .run();
+    const attempt = await issueNonce();
+    const credential = await signedGoogleCredential({
+      nonce: attempt.nonce,
+      subject: 'auto-link-google-subject',
+      email,
+    });
+
+    const response = await submitGoogleCredential(attempt, credential);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ kind: 'authenticated' });
+    const sessionCookie = cookiePairs(response).find((cookie) => cookie.startsWith('rch-reader.'));
+    const me = await app.request(
+      '/v1/me',
+      { method: 'GET', headers: { cookie: sessionCookie ?? '' } },
+      testEnv(),
+    );
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({ id: readerId, email });
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT user_id FROM account WHERE provider_id = 'google' AND account_id = ?",
+      )
+        .bind('auto-link-google-subject')
+        .first<{ user_id: string }>(),
+    ).toEqual({ user_id: readerId });
+    expect(
+      await workerEnv.DB.prepare('SELECT COUNT(*) AS total FROM "user"').first<{ total: number }>(),
+    ).toMatchObject({ total: 1 });
+  });
+
+  it('requires a token-validated hosted domain to auto-link a Workspace mailbox', async () => {
+    const email = 'workspace.reader@workspace.example';
+    await workerEnv.DB.prepare('UPDATE "user" SET email = ? WHERE id = ?')
+      .bind(email, readerId)
+      .run();
+    const attempt = await issueNonce();
+    const credential = await signedGoogleCredential({
+      nonce: attempt.nonce,
+      subject: 'workspace-auto-link-subject',
+      email,
+      hostedDomain: 'workspace.example',
+    });
+
+    const response = await submitGoogleCredential(attempt, credential);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ kind: 'authenticated' });
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT user_id FROM account WHERE provider_id = 'google' AND account_id = ?",
+      )
+        .bind('workspace-auto-link-subject')
+        .first<{ user_id: string }>(),
+    ).toEqual({ user_id: readerId });
+  });
+
+  it('does not auto-link a Workspace email when the credential has no matching hosted domain', async () => {
+    const email = 'unconfirmed.reader@workspace.example';
+    await workerEnv.DB.prepare('UPDATE "user" SET email = ? WHERE id = ?')
+      .bind(email, readerId)
+      .run();
+    const attempt = await issueNonce();
+    const credential = await signedGoogleCredential({
+      nonce: attempt.nonce,
+      subject: 'unconfirmed-workspace-subject',
+      email,
+    });
+
+    const response = await submitGoogleCredential(attempt, credential);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ kind: 'account-exists' });
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT 1 FROM account WHERE provider_id = 'google' AND account_id = ?",
+      )
+        .bind('unconfirmed-workspace-subject')
+        .first(),
+    ).toBeNull();
+  });
+
+  it('does not auto-link a Reader whose local email is not verified', async () => {
+    const email = 'local-unverified@gmail.com';
+    await workerEnv.DB.prepare('UPDATE "user" SET email = ?, email_verified = 0 WHERE id = ?')
+      .bind(email, readerId)
+      .run();
+    const attempt = await issueNonce();
+    const credential = await signedGoogleCredential({
+      nonce: attempt.nonce,
+      subject: 'local-unverified-auto-link-subject',
+      email,
+    });
+
+    const response = await submitGoogleCredential(attempt, credential);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ kind: 'account-exists' });
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT 1 FROM account WHERE provider_id = 'google' AND account_id = ?",
+      )
+        .bind('local-unverified-auto-link-subject')
+        .first(),
+    ).toBeNull();
+  });
+
+  it('does not auto-link a Reader whose access is disabled', async () => {
+    const email = 'disabled-reader@gmail.com';
+    await workerEnv.DB.prepare('UPDATE "user" SET email = ? WHERE id = ?')
+      .bind(email, readerId)
+      .run();
+    await workerEnv.DB.prepare(
+      `INSERT INTO reader_access_state (user_id, state, revision, updated_at)
+       VALUES (?, 'disabled', 1, ?)`,
+    )
+      .bind(readerId, Date.now())
+      .run();
+    const attempt = await issueNonce();
+    const credential = await signedGoogleCredential({
+      nonce: attempt.nonce,
+      subject: 'disabled-reader-auto-link-subject',
+      email,
+    });
+
+    const response = await submitGoogleCredential(attempt, credential);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ kind: 'account-exists' });
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT 1 FROM account WHERE provider_id = 'google' AND account_id = ?",
+      )
+        .bind('disabled-reader-auto-link-subject')
+        .first(),
+    ).toBeNull();
+  });
+
+  it('does not auto-link a Reader with an active deletion request', async () => {
+    const email = 'deletion-request-reader@gmail.com';
+    const now = Date.now();
+    await workerEnv.DB.prepare('UPDATE "user" SET email = ? WHERE id = ?')
+      .bind(email, readerId)
+      .run();
+    await workerEnv.DB.prepare(
+      `INSERT INTO reader_deletion_request
+       (id, user_id, state, revision, previous_access_state, created_by, updated_by,
+        created_at, updated_at)
+       VALUES ('auto-link-deletion-fixture', ?, 'pending_review', 1, 'active',
+         'fixture-admin', 'fixture-admin', ?, ?)`,
+    )
+      .bind(readerId, now, now)
+      .run();
+    const attempt = await issueNonce();
+    const credential = await signedGoogleCredential({
+      nonce: attempt.nonce,
+      subject: 'deletion-request-auto-link-subject',
+      email,
+    });
+
+    const response = await submitGoogleCredential(attempt, credential);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ kind: 'account-exists' });
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT 1 FROM account WHERE provider_id = 'google' AND account_id = ?",
+      )
+        .bind('deletion-request-auto-link-subject')
+        .first(),
+    ).toBeNull();
+  });
+
+  it('does not auto-link an email protected by an active Identity Reservation', async () => {
+    const email = 'reserved.reader@gmail.com';
+    const now = Date.now();
+    await workerEnv.DB.prepare('UPDATE "user" SET email = ? WHERE id = ?')
+      .bind(email, readerId)
+      .run();
+    await workerEnv.DB.prepare(
+      `INSERT INTO identity_reservation
+       (id, kind, realm, normalized_value, subject_id, workflow_id, created_at, expires_at)
+       VALUES ('reserved-existing-reader-email', 'email', 'reader', ?, 'other-reader',
+         'other-workflow', ?, ?)`,
+    )
+      .bind(email, now, now + 60_000)
+      .run();
+    const attempt = await issueNonce();
+    const credential = await signedGoogleCredential({
+      nonce: attempt.nonce,
+      subject: 'reserved-reader-auto-link-subject',
+      email,
+    });
+
+    const response = await submitGoogleCredential(attempt, credential);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ kind: 'account-exists' });
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT 1 FROM account WHERE provider_id = 'google' AND account_id = ?",
+      )
+        .bind('reserved-reader-auto-link-subject')
+        .first(),
+    ).toBeNull();
+  });
+
+  it('creates at most one Google association when the same sub auto-links concurrently', async () => {
+    const email = 'concurrent-auto-link@gmail.com';
+    await workerEnv.DB.prepare('UPDATE "user" SET email = ? WHERE id = ?')
+      .bind(email, readerId)
+      .run();
+    const firstAttempt = await issueNonce();
+    const secondAttempt = await issueNonce();
+    const [firstCredential, secondCredential] = await Promise.all([
+      signedGoogleCredential({
+        nonce: firstAttempt.nonce,
+        subject: 'concurrent-auto-link-subject',
+        email,
+      }),
+      signedGoogleCredential({
+        nonce: secondAttempt.nonce,
+        subject: 'concurrent-auto-link-subject',
+        email,
+      }),
+    ]);
+
+    const responses = await Promise.all([
+      submitGoogleCredential(firstAttempt, firstCredential),
+      submitGoogleCredential(secondAttempt, secondCredential),
+    ]);
+
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT COUNT(*) AS total FROM account WHERE provider_id = 'google' AND account_id = ?",
+      )
+        .bind('concurrent-auto-link-subject')
+        .first<{ total: number }>(),
+    ).toMatchObject({ total: 1 });
+    expect(
+      await workerEnv.DB.prepare(
+        `SELECT user_id FROM account WHERE provider_id = 'google' AND account_id = ?`,
+      )
+        .bind('concurrent-auto-link-subject')
+        .first<{ user_id: string }>(),
+    ).toEqual({ user_id: readerId });
+  });
+
   it('does not claim an email held by an active Identity Reservation', async () => {
     const email = 'reserved.signup@gmail.com';
     const now = Date.now();
@@ -386,6 +640,53 @@ describe('Google Reader login HTTP contract', () => {
 
     expect(login.status).toBe(200);
     expect(cookiePairs(login).some((cookie) => cookie.startsWith('rch-reader.'))).toBe(true);
+  });
+
+  it('keeps an existing sub association on its original Reader instead of matching by email', async () => {
+    const existingOwnerId = 'google-sub-existing-owner';
+    const matchingEmail = 'different-reader@gmail.com';
+    const existingOwnerEmail = 'google-sub-owner@gmail.com';
+    const now = Date.now();
+    await workerEnv.DB.prepare('UPDATE "user" SET email = ? WHERE id = ?')
+      .bind(matchingEmail, readerId)
+      .run();
+    await workerEnv.DB.batch([
+      workerEnv.DB.prepare(
+        `INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at, role)
+         VALUES (?, 'Existing Google Owner', ?, 1, ?, ?, 'user')`,
+      ).bind(existingOwnerId, existingOwnerEmail, now, now),
+      workerEnv.DB.prepare(
+        `INSERT INTO account (id, account_id, provider_id, user_id, created_at, updated_at)
+         VALUES (?, 'preexisting-owned-sub', 'google', ?, ?, ?)`,
+      ).bind('preexisting-owned-google-account', existingOwnerId, now, now),
+    ]);
+    const attempt = await issueNonce();
+    const credential = await signedGoogleCredential({
+      nonce: attempt.nonce,
+      subject: 'preexisting-owned-sub',
+      email: matchingEmail,
+    });
+
+    const response = await submitGoogleCredential(attempt, credential);
+
+    expect(response.status).toBe(200);
+    const sessionCookie = cookiePairs(response).find((cookie) => cookie.startsWith('rch-reader.'));
+    const me = await app.request(
+      '/v1/me',
+      { method: 'GET', headers: { cookie: sessionCookie ?? '' } },
+      testEnv(),
+    );
+    expect(await me.json()).toMatchObject({ id: existingOwnerId, email: existingOwnerEmail });
+    expect(
+      await workerEnv.DB.prepare(
+        "SELECT user_id FROM account WHERE provider_id = 'google' AND account_id = ?",
+      )
+        .bind('preexisting-owned-sub')
+        .first<{ user_id: string }>(),
+    ).toEqual({ user_id: existingOwnerId });
+    expect(
+      await workerEnv.DB.prepare('SELECT COUNT(*) AS total FROM "user"').first<{ total: number }>(),
+    ).toMatchObject({ total: 2 });
   });
 
   it('rejects nonce reuse and requires local verification for non-authoritative new mailboxes', async () => {
