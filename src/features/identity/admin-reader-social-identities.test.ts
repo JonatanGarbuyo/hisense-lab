@@ -32,6 +32,7 @@ function testEnv(overrides: TestEnvOverrides = {}): Env {
     AUTH_REGISTRATION_ENABLED: 'true',
     AUTH_EMAIL_PASSWORD_ENABLED: 'true',
     AUTH_REQUIRE_EMAIL_VERIFICATION: 'true',
+    AUTH_CONSUMER_ORIGINS: 'https://consumer.fixture.test',
     ...overrides,
   };
 }
@@ -238,7 +239,7 @@ beforeEach(async () => {
 });
 
 describe('Reader social identity HTTP boundary', () => {
-  it('projects safe local associations as unavailable regardless of provider catalog membership', async () => {
+  it('projects recognized provider names independently from Google availability', async () => {
     const administratorCookie = await bootstrapAdministrator();
     const reader = await registerReader('social-projection@example.com');
     const associationId = await addSocialIdentity({
@@ -282,6 +283,16 @@ describe('Reader social identity HTTP boundary', () => {
     expect(typeof detail.socialIdentities[0]?.linkedAt).toBe('string');
     expect(Date.parse(detail.socialIdentities[0]?.linkedAt ?? '')).not.toBeNaN();
     expect(detail.methods).toEqual([{ type: 'password' }]);
+    expect(detail.socialIdentities[0]?.providerDisplayName).toBe('Google');
+    expect(detail.socialIdentities[0]?.state).toBe('unavailable');
+    expect(
+      await workerEnv.DB.prepare(
+        `SELECT COUNT(*) AS total FROM identity_event
+         WHERE subject_id = ? AND type = 'google-identity-linked'`,
+      )
+        .bind(reader.id)
+        .first<{ total: number }>(),
+    ).toEqual({ total: 0 });
 
     const unconfigured = await request(`/v1/admin/users/${reader.id}`, 'GET', {
       cookie: administratorCookie,
@@ -290,11 +301,28 @@ describe('Reader social identity HTTP boundary', () => {
       socialIdentities: [
         expect.objectContaining({
           provider: 'google',
-          providerDisplayName: 'Social provider',
+          providerDisplayName: 'Google',
           state: 'unavailable',
         }),
       ],
       methods: [{ type: 'password' }],
+    });
+
+    const availableGoogle = await request(
+      `/v1/admin/users/${reader.id}`,
+      'GET',
+      { cookie: administratorCookie },
+      {
+        AUTH_GOOGLE_ENABLED: 'true',
+        AUTH_GOOGLE_CLIENT_ID: '1234567890-fixture.apps.googleusercontent.com',
+      },
+    );
+    expect(availableGoogle.status).toBe(200);
+    expect(await availableGoogle.json()).toMatchObject({
+      socialIdentities: [
+        expect.objectContaining({ providerDisplayName: 'Google', state: 'available' }),
+      ],
+      methods: [{ type: 'password' }, { type: 'social', provider: 'google' }],
     });
   });
 
@@ -391,6 +419,33 @@ describe('Reader social identity HTTP boundary', () => {
     });
   });
 
+  it('projects a safe Google-linked activity event with provider, date, and linking mode only', async () => {
+    const administratorCookie = await bootstrapAdministrator();
+    const reader = await registerReader('google-linked-activity@example.com');
+    await workerEnv.DB.prepare(
+      `INSERT INTO identity_event
+       (id, version, type, occurred_at, actor_realm, actor_id, subject_realm, subject_id,
+        result, request_id, problem_code, metadata)
+       VALUES ('google-linked-activity-fixture', 1, 'google-identity-linked', ?, 'reader', ?,
+         'reader', ?, 'success', 'google-linked-activity-request', NULL,
+         '{"provider":"google","mode":"explicit","subject":"private-sub","email":"private@gmail.com"}')`,
+    )
+      .bind(Date.now(), reader.id, reader.id)
+      .run();
+
+    const response = await request(`/v1/admin/users/${reader.id}/activity`, 'GET', {
+      cookie: administratorCookie,
+    });
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).toContain('google-identity-linked');
+    expect(body).toContain('"provider":"google"');
+    expect(body).toContain('"mode":"explicit"');
+    expect(body).not.toContain('private-sub');
+    expect(body).not.toContain('private@gmail.com');
+    expect(body).toContain('"realm":"reader"');
+  });
+
   it('does not let a configured social association justify removing the last real password method', async () => {
     const administratorCookie = await bootstrapAdministrator();
     const reader = await registerReader('social-last-method@example.com');
@@ -415,6 +470,61 @@ describe('Reader social identity HTTP boundary', () => {
     expect(await socialAssociationCount(reader.id)).toBe(1);
     expect(await socialEventCount(reader.id, 'social-identity-unlinked')).toBe(0);
     expect(await socialEventCount(reader.id, 'social-unlink-attempt')).toBe(1);
+  });
+
+  it('counts a remaining usable Google association when protecting the last method', async () => {
+    const administratorCookie = await bootstrapAdministrator();
+    const reader = await registerReader('social-last-google-method@example.com');
+    const removable = await addSocialIdentity({ readerId: reader.id, provider: 'google' });
+    await addSocialIdentity({ readerId: reader.id, provider: 'google' });
+    await workerEnv.DB.prepare(
+      "DELETE FROM account WHERE user_id = ? AND provider_id = 'credential'",
+    )
+      .bind(reader.id)
+      .run();
+
+    const response = await unlink(
+      reader.id,
+      removable,
+      administratorCookie,
+      1,
+      'remove-one-of-two-google-methods',
+      {
+        AUTH_GOOGLE_ENABLED: 'true',
+        AUTH_GOOGLE_CLIENT_ID: '1234567890-fixture.apps.googleusercontent.com',
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(await socialAssociationCount(reader.id)).toBe(1);
+  });
+
+  it('rejects removal of the only usable Google association', async () => {
+    const administratorCookie = await bootstrapAdministrator();
+    const reader = await registerReader('social-only-google-method@example.com');
+    const associationId = await addSocialIdentity({ readerId: reader.id, provider: 'google' });
+    await workerEnv.DB.prepare(
+      "DELETE FROM account WHERE user_id = ? AND provider_id = 'credential'",
+    )
+      .bind(reader.id)
+      .run();
+
+    const response = await unlink(
+      reader.id,
+      associationId,
+      administratorCookie,
+      1,
+      'remove-only-google-method',
+      {
+        AUTH_GOOGLE_ENABLED: 'true',
+        AUTH_GOOGLE_CLIENT_ID: '1234567890-fixture.apps.googleusercontent.com',
+      },
+    );
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: 'no-usable-login-method' });
+    expect(await socialAssociationCount(reader.id)).toBe(1);
+    expect(await socialEventCount(reader.id, 'social-identity-unlinked')).toBe(0);
   });
 
   it('does not project social associations as login methods when password is unavailable', async () => {

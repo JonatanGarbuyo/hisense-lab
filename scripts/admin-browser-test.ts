@@ -2605,9 +2605,21 @@ export async function runAdminBrowserTest(): Promise<void> {
     assert(
       socialDetailResult.data.socialIdentities.length === 3 &&
         socialDetailResult.data.socialIdentities.every(
-          (identity) => identity.state === 'unavailable',
+          (identity) =>
+            identity.state === 'unavailable' &&
+            identity.providerDisplayName ===
+              (identity.provider === 'google' ? 'Google' : 'Facebook'),
         ),
-      'social detail projects only configured local identities',
+      'social detail identifies recognized local providers independently of availability',
+    );
+    const googleLinkEventId = crypto.randomUUID();
+    await sql(
+      `INSERT INTO identity_event
+       (id, version, type, occurred_at, actor_realm, actor_id, subject_realm, subject_id,
+        result, request_id, problem_code, metadata)
+       VALUES ('${googleLinkEventId}', 1, 'google-identity-linked', ${String(Date.now())},
+         'reader', '${regularDetailId}', 'reader', '${regularDetailId}', 'success',
+         'admin-browser-google-link-fixture', NULL, '{"provider":"google","mode":"explicit"}')`,
     );
     await searchBox.fill(regular);
     await page.getByText('1 usuario en total', { exact: true }).waitFor();
@@ -2987,6 +2999,12 @@ export async function runAdminBrowserTest(): Promise<void> {
       'session token and private error detail never enter browser storage',
     );
     await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).click();
+    await selectTab(page, 'Actividad');
+    phase = 'Google link activity label and mode';
+    await page.getByText('Google vinculado', { exact: true }).waitFor();
+    await page
+      .getByText('Proveedor: Google. Modalidad: confirmación explícita.', { exact: true })
+      .waitFor();
     await selectTab(page, 'Ciclo de vida');
     phase = 'deletion lifecycle panel visible';
     await page.getByRole('heading', { name: 'Solicitud de eliminación', exact: true }).waitFor();
@@ -3005,6 +3023,8 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     phase = 'social availability label';
     await page.getByText('No disponible en esta configuración', { exact: true }).first().waitFor();
+    await page.getByText('Google', { exact: true }).first().waitFor();
+    await page.getByText('Facebook', { exact: true }).first().waitFor();
 
     phase = 'social verified unlink confirmation';
     const verifiedCard = page.locator('li').filter({ hasText: facebookAssociation });
@@ -3016,12 +3036,10 @@ export async function runAdminBrowserTest(): Promise<void> {
     };
     page.on('request', countSocialRequest);
     phase = 'open verified unlink confirmation';
-    await verifiedCard
-      .getByRole('button', { name: 'Desvincular Social provider', exact: true })
-      .focus();
+    await verifiedCard.getByRole('button', { name: 'Desvincular Facebook', exact: true }).focus();
     await page.keyboard.press('Enter');
     const noOpDialog = page.getByRole('alertdialog', {
-      name: 'Confirmar desvinculación de Social provider',
+      name: 'Confirmar desvinculación de Facebook',
     });
     await noOpDialog.waitFor();
     phase = 'verify verified unlink copy';
@@ -3029,10 +3047,11 @@ export async function runAdminBrowserTest(): Promise<void> {
     const verifiedConfirmation = verifiedConfirmationText.replace(/\s+/g, ' ').trim();
     assert(
       verifiedConfirmation.includes('revocarán todas las sesiones Reader.') &&
+        verifiedConfirmation.includes('Se quitará la asociación de Facebook vinculada el') &&
         verifiedConfirmation.includes(
           'Se programará un aviso de seguridad porque el correo canónico está verificado.',
         ) &&
-        verifiedConfirmation.includes('No se revocarán permisos en Social provider.') &&
+        verifiedConfirmation.includes('No se revocarán permisos en Facebook.') &&
         !verifiedConfirmation.includes(regular) &&
         !verifiedConfirmation.includes('social-access-secret') &&
         !verifiedConfirmation.includes('secret-scope'),
@@ -3054,11 +3073,9 @@ export async function runAdminBrowserTest(): Promise<void> {
     await selectTab(page, 'Acceso');
     const unverifiedCard = page.locator('li').filter({ hasText: facebookAssociation });
     phase = 'open unverified social unlink dialog';
-    await unverifiedCard
-      .getByRole('button', { name: 'Desvincular Social provider', exact: true })
-      .click();
+    await unverifiedCard.getByRole('button', { name: 'Desvincular Facebook', exact: true }).click();
     const unverifiedDialog = page.getByRole('alertdialog', {
-      name: 'Confirmar desvinculación de Social provider',
+      name: 'Confirmar desvinculación de Facebook',
     });
     await unverifiedDialog.waitFor();
     phase = 'verify unverified unlink copy';
@@ -3067,7 +3084,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       unverifiedConfirmation.includes(
         'No se puede programar un aviso automático porque el correo canónico no está verificado.',
       ) &&
-        unverifiedConfirmation.includes('No se revocarán permisos en Social provider.') &&
+        unverifiedConfirmation.includes('No se revocarán permisos en Facebook.') &&
         !unverifiedConfirmation.includes(regular) &&
         !unverifiedConfirmation.includes('social-access-secret') &&
         !unverifiedConfirmation.includes('secret-scope'),
@@ -3240,10 +3257,10 @@ export async function runAdminBrowserTest(): Promise<void> {
     phase = 'social unlink blocked by active deletion';
     const facebookCardDuringDeletion = page.locator('li').filter({ hasText: facebookAssociation });
     await facebookCardDuringDeletion
-      .getByRole('button', { name: 'Desvincular Social provider', exact: true })
+      .getByRole('button', { name: 'Desvincular Facebook', exact: true })
       .click();
     const deletionBlockDialog = page.getByRole('alertdialog', {
-      name: 'Confirmar desvinculación de Social provider',
+      name: 'Confirmar desvinculación de Facebook',
     });
     await deletionBlockDialog.waitFor();
     const deletionBlockedRequest = page.waitForResponse(
@@ -3252,7 +3269,7 @@ export async function runAdminBrowserTest(): Promise<void> {
         response.url().endsWith(`/social-identities/${facebookAssociation}`),
     );
     await deletionBlockDialog
-      .getByRole('button', { name: 'Confirmar desvinculación de Social provider', exact: true })
+      .getByRole('button', { name: 'Confirmar desvinculación de Facebook', exact: true })
       .click();
     const deletionBlockedResponse = await deletionBlockedRequest;
     assert(
@@ -3312,10 +3329,10 @@ export async function runAdminBrowserTest(): Promise<void> {
     const staleFacebookCard = page.locator('li').filter({ hasText: facebookAssociation });
     phase = 'social stale ETag unlink mutation';
     await staleFacebookCard
-      .getByRole('button', { name: 'Desvincular Social provider', exact: true })
+      .getByRole('button', { name: 'Desvincular Facebook', exact: true })
       .click();
     const staleDialog = page.getByRole('alertdialog', {
-      name: 'Confirmar desvinculación de Social provider',
+      name: 'Confirmar desvinculación de Facebook',
     });
     await staleDialog.waitFor();
     const staleSocialResponse = page.waitForResponse(
@@ -3324,7 +3341,7 @@ export async function runAdminBrowserTest(): Promise<void> {
         response.url().endsWith(`/social-identities/${facebookAssociation}`),
     );
     await staleDialog
-      .getByRole('button', { name: 'Confirmar desvinculación de Social provider', exact: true })
+      .getByRole('button', { name: 'Confirmar desvinculación de Facebook', exact: true })
       .click();
     assert((await staleSocialResponse).status() === 412, 'stale unlink ETag is rejected by Worker');
     await page
@@ -3353,10 +3370,10 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     const preconditionCard = page.locator('li').filter({ hasText: facebookAssociation });
     await preconditionCard
-      .getByRole('button', { name: 'Desvincular Social provider', exact: true })
+      .getByRole('button', { name: 'Desvincular Facebook', exact: true })
       .click();
     const preconditionDialog = page.getByRole('alertdialog', {
-      name: 'Confirmar desvinculación de Social provider',
+      name: 'Confirmar desvinculación de Facebook',
     });
     await preconditionDialog.waitFor();
     const missingMatchResponse = page.waitForResponse(
@@ -3365,7 +3382,7 @@ export async function runAdminBrowserTest(): Promise<void> {
         response.url().endsWith(`/social-identities/${facebookAssociation}`),
     );
     await preconditionDialog
-      .getByRole('button', { name: 'Confirmar desvinculación de Social provider', exact: true })
+      .getByRole('button', { name: 'Confirmar desvinculación de Facebook', exact: true })
       .click();
     assert(
       (await missingMatchResponse).status() === 428,
@@ -3445,15 +3462,13 @@ export async function runAdminBrowserTest(): Promise<void> {
       },
     );
     const facebookCard = page.locator('li').filter({ hasText: facebookAssociation });
-    await facebookCard
-      .getByRole('button', { name: 'Desvincular Social provider', exact: true })
-      .click();
+    await facebookCard.getByRole('button', { name: 'Desvincular Facebook', exact: true }).click();
     const successDialog = page.getByRole('alertdialog', {
-      name: 'Confirmar desvinculación de Social provider',
+      name: 'Confirmar desvinculación de Facebook',
     });
     await successDialog.waitFor();
     await successDialog
-      .getByRole('button', { name: 'Confirmar desvinculación de Social provider', exact: true })
+      .getByRole('button', { name: 'Confirmar desvinculación de Facebook', exact: true })
       .click();
     await page
       .getByText(

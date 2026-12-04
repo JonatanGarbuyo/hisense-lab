@@ -146,6 +146,8 @@ export async function completeGoogleIdentityLink(input: {
   ]);
   const reservationId = crypto.randomUUID();
   const workflowId = crypto.randomUUID();
+  const accountId = crypto.randomUUID();
+  const eventId = crypto.randomUUID();
   const reservationExpiry = now + GOOGLE_LINK_NONCE_LIFETIME_SECONDS * 1_000;
   const createdAt = Math.floor(now / 1_000);
   let results;
@@ -252,7 +254,7 @@ export async function completeGoogleIdentityLink(input: {
              )`,
         )
         .bind(
-          crypto.randomUUID(),
+          accountId,
           verification.credential.subject,
           input.readerId,
           createdAt,
@@ -267,6 +269,18 @@ export async function completeGoogleIdentityLink(input: {
           input.readerId,
           verification.credential.subject,
         ),
+      input.db
+        .prepare(
+          `INSERT INTO identity_event
+           (id, version, type, occurred_at, actor_realm, actor_id, subject_realm, subject_id,
+            result, request_id, problem_code, metadata)
+           SELECT ?, 1, 'google-identity-linked', ?, 'reader', ?, 'reader', ?, 'success', ?, NULL,
+             '{"provider":"google","mode":"explicit"}'
+           WHERE EXISTS (
+             SELECT 1 FROM account WHERE id = ? AND user_id = ? AND provider_id = 'google'
+           )`,
+        )
+        .bind(eventId, now, input.readerId, input.readerId, workflowId, accountId, input.readerId),
       input.db
         .prepare('DELETE FROM identity_reservation WHERE id = ? AND workflow_id = ?')
         .bind(reservationId, workflowId),

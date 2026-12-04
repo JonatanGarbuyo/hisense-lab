@@ -1609,6 +1609,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       emailPasswordEnabled: runtime.authPolicy.emailPasswordEnabled,
       requireEmailVerification: runtime.authPolicy.requireEmailVerification,
       socialProviders: runtime.authPolicy.socialProviders,
+      googleLoginEnabled: runtime.authPolicy.googleLogin.enabled,
     });
     const access = await reader.current();
     if (access.kind === 'forbidden')
@@ -1654,6 +1655,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       emailPasswordEnabled: runtime.authPolicy.emailPasswordEnabled,
       requireEmailVerification: runtime.authPolicy.requireEmailVerification,
       socialProviders: runtime.authPolicy.socialProviders,
+      googleLoginEnabled: runtime.authPolicy.googleLogin.enabled,
     });
     const access = await reader.current();
     if (access.kind === 'forbidden')
@@ -1700,6 +1702,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       emailPasswordEnabled: runtime.authPolicy.emailPasswordEnabled,
       requireEmailVerification: runtime.authPolicy.requireEmailVerification,
       socialProviders: runtime.authPolicy.socialProviders,
+      googleLoginEnabled: runtime.authPolicy.googleLogin.enabled,
     });
     const access = await reader.current();
     if (access.kind === 'forbidden')
@@ -1738,6 +1741,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       emailPasswordEnabled: runtime.authPolicy.emailPasswordEnabled,
       requireEmailVerification: runtime.authPolicy.requireEmailVerification,
       socialProviders: runtime.authPolicy.socialProviders,
+      googleLoginEnabled: runtime.authPolicy.googleLogin.enabled,
     });
     const access = await reader.current();
     if (access.kind === 'forbidden')
@@ -1780,6 +1784,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       emailPasswordEnabled: runtime.authPolicy.emailPasswordEnabled,
       requireEmailVerification: runtime.authPolicy.requireEmailVerification,
       socialProviders: runtime.authPolicy.socialProviders,
+      googleLoginEnabled: runtime.authPolicy.googleLogin.enabled,
     });
     const access = await reader.current();
     if (access.kind === 'forbidden')
@@ -1824,6 +1829,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       emailPasswordEnabled: runtime.authPolicy.emailPasswordEnabled,
       requireEmailVerification: runtime.authPolicy.requireEmailVerification,
       socialProviders: runtime.authPolicy.socialProviders,
+      googleLoginEnabled: runtime.authPolicy.googleLogin.enabled,
     });
     const outcome = await reader.current();
     if (outcome.kind === 'forbidden') {
@@ -1936,6 +1942,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       emailPasswordEnabled: runtime.authPolicy.emailPasswordEnabled,
       requireEmailVerification: runtime.authPolicy.requireEmailVerification,
       socialProviders: runtime.authPolicy.socialProviders,
+      googleLoginEnabled: runtime.authPolicy.googleLogin.enabled,
     });
     const query = c.req.valid('query');
     const outcome = await reader.list({
@@ -2202,6 +2209,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       emailPasswordEnabled: runtime.authPolicy.emailPasswordEnabled,
       requireEmailVerification: runtime.authPolicy.requireEmailVerification,
       socialProviders: runtime.authPolicy.socialProviders,
+      googleLoginEnabled: runtime.authPolicy.googleLogin.enabled,
     });
     const params = c.req.valid('param');
     const outcome = await reader.get(params.userId);
@@ -2403,6 +2411,7 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
       requestId: c.get('requestId'),
       emailPasswordEnabled: policy.emailPasswordEnabled,
       requireEmailVerification: policy.requireEmailVerification,
+      googleLoginEnabled: policy.googleLogin.enabled,
     });
     if (outcome.kind !== 'success') {
       switch (outcome.kind) {

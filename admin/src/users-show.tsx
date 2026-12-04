@@ -3,7 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import { useGetOne } from 'ra-core';
 import type { ReactNode } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
-import type { AccountDetails, AdminReaderDetail } from './generated/contracts.js';
+import type {
+  AccountDetails,
+  AdminReaderActivity,
+  AdminReaderDetail,
+} from './generated/contracts.js';
 import {
   adminForceReaderEmailVerification,
   adminSetReaderAccess,
@@ -224,7 +228,12 @@ function Activity({ userId }: { userId: string }) {
       <ol className="space-y-3">
         {events.map((event) => (
           <li key={event.id} className="rounded-md border p-3">
-            <strong>{event.type}</strong>
+            <strong>
+              {event.type === 'google-identity-linked' ? 'Google vinculado' : event.type}
+            </strong>
+            {event.type === 'google-identity-linked' ? (
+              <p>Proveedor: Google. Modalidad: {googleLinkModeLabel(event.metadata)}.</p>
+            ) : null}
             <p className="text-muted-foreground">
               {new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' }).format(
                 new Date(event.occurredAt),
@@ -244,6 +253,18 @@ function Activity({ userId }: { userId: string }) {
       ) : null}
     </div>
   );
+}
+
+function googleLinkModeLabel(metadata: AdminReaderActivity['items'][number]['metadata']): string {
+  if (metadata === null || !('mode' in metadata)) return 'no especificada';
+  switch (metadata.mode) {
+    case 'signup':
+      return 'alta';
+    case 'auto-link':
+      return 'vínculo automático';
+    case 'explicit':
+      return 'confirmación explícita';
+  }
 }
 
 type ReaderMessageKind = 'email-verification' | 'password-recovery';

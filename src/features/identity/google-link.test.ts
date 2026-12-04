@@ -145,6 +145,7 @@ async function finishLink(
 async function seedReaders(): Promise<void> {
   const now = Math.floor(Date.now() / 1_000);
   await workerEnv.DB.batch([
+    workerEnv.DB.prepare('DELETE FROM identity_event'),
     workerEnv.DB.prepare(
       `INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at, role)
        VALUES (?, 'Primary Reader', 'primary-reader@fixture.test', 1, ?, ?, 'user'),
@@ -208,12 +209,66 @@ describe('Google Reader explicit-link HTTP contract', () => {
         .bind(primaryReaderId)
         .first(),
     ).toEqual({ total: 2 });
+    expect(
+      await workerEnv.DB.prepare(
+        `SELECT type, actor_realm, actor_id, metadata FROM identity_event
+         WHERE subject_id = ? AND type = 'google-identity-linked'`,
+      )
+        .bind(primaryReaderId)
+        .all<{ type: string; actor_realm: string; actor_id: string; metadata: string }>(),
+    ).toMatchObject({
+      results: [
+        {
+          type: 'google-identity-linked',
+          actor_realm: 'reader',
+          actor_id: primaryReaderId,
+          metadata: '{"provider":"google","mode":"explicit"}',
+        },
+      ],
+    });
+    expect(
+      await workerEnv.DB.prepare(
+        `SELECT COUNT(*) AS total FROM identity_event
+         WHERE subject_id = ? AND type = 'google-identity-linked'`,
+      )
+        .bind(primaryReaderId)
+        .first<{ total: number }>(),
+    ).toEqual({ total: 1 });
 
     const me = await app.request('/v1/me', { headers: headers(readerSession.cookie) }, testEnv());
     expect(me.status).toBe(200);
 
     const replay = await finishLink(started, 'new-explicit-google-sub');
     expect(replay.status).toBe(401);
+  });
+
+  it('rolls back a new association when its Google-linked activity event cannot be committed', async () => {
+    const readerSession = await beginLogin(primaryGoogleSub);
+    const started = await beginLink(readerSession.cookie);
+    await workerEnv.DB.prepare(
+      `CREATE TRIGGER reject_google_link_activity
+       BEFORE INSERT ON identity_event
+       WHEN NEW.type = 'google-identity-linked'
+       BEGIN SELECT RAISE(ABORT, 'fixture event rejection'); END`,
+    ).run();
+    try {
+      const response = await finishLink(started, 'atomic-google-link-sub');
+      expect(response.status).toBe(500);
+      expect(
+        await workerEnv.DB.prepare(
+          "SELECT 1 FROM account WHERE provider_id = 'google' AND account_id = 'atomic-google-link-sub'",
+        ).first(),
+      ).toBeNull();
+      expect(
+        await workerEnv.DB.prepare(
+          "SELECT 1 FROM identity_event WHERE type = 'google-identity-linked' AND subject_id = ?",
+        )
+          .bind(primaryReaderId)
+          .first(),
+      ).toBeNull();
+    } finally {
+      await workerEnv.DB.prepare('DROP TRIGGER reject_google_link_activity').run();
+    }
   });
 
   it('will not complete an intent from a different session for the same Reader', async () => {

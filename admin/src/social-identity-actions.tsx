@@ -16,6 +16,12 @@ function freezeCommand(command: SocialUnlinkCommand): SocialUnlinkCommand {
   return Object.freeze(command);
 }
 
+function formattedDate(value: string): string {
+  return new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' }).format(
+    new Date(value),
+  );
+}
+
 function errorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) {
     return 'No recibimos una respuesta definitiva. Reintenta la misma desvinculación para comprobar el resultado.';
@@ -135,11 +141,7 @@ function SocialIdentityItem({
         </div>
         <div>
           <dt className="text-muted-foreground">Vinculada</dt>
-          <dd>
-            {new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' }).format(
-              new Date(identity.linkedAt),
-            )}
-          </dd>
+          <dd>{formattedDate(identity.linkedAt)}</dd>
         </div>
         <div>
           <dt className="text-muted-foreground">Disponibilidad local</dt>
@@ -187,8 +189,9 @@ function SocialIdentityItem({
             Confirmar desvinculación de {identity.providerDisplayName}
           </h4>
           <p id={`social-unlink-description-${identity.associationId}`}>
-            Se quitarán esta asociación local y sus credenciales, se revocarán todas las sesiones
-            Reader.{' '}
+            Se quitará la asociación de {identity.providerDisplayName} vinculada el{' '}
+            {formattedDate(identity.linkedAt)} junto con sus credenciales; se revocarán todas las
+            sesiones Reader.{' '}
             {record.emailVerified
               ? 'Se programará un aviso de seguridad porque el correo canónico está verificado. '
               : 'No se puede programar un aviso automático porque el correo canónico no está verificado. '}
