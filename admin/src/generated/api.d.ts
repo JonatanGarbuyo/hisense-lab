@@ -453,6 +453,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/google/link/nonce": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a one-time Google link intent for the current Reader session
+         * @description Requires a live Reader session. Creates a short-lived nonce bound to the same Reader, session and browser for an explicit Google identity-link confirmation.
+         */
+        post: operations["createGoogleLinkNonce"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/google/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Link a Google identity to the current Reader session
+         * @description Validates a Google ID token and the one-time intent created by the current Reader session. Adds the verified Google subject only to that same Reader and never changes the Reader email or another association.
+         */
+        post: operations["linkReaderWithGoogle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/settings/password-policy": {
         parameters: {
             query?: never;
@@ -1564,6 +1604,21 @@ export interface components {
             kind: "registration-disabled";
         };
         GoogleLoginRequest: {
+            credential: string;
+        };
+        GoogleLinkNonce: {
+            nonce: string;
+            expiresInSeconds: number;
+        };
+        GoogleLinkNonceRequest: Record<string, never>;
+        GoogleLinkResult: {
+            /** @enum {string} */
+            kind: "linked";
+        } | {
+            /** @enum {string} */
+            kind: "already-linked";
+        };
+        GoogleLinkRequest: {
             credential: string;
         };
         AdminEffectivePasswordPolicy: {
@@ -3244,6 +3299,72 @@ export interface operations {
                 };
             };
             /** @description Credential, nonce, authorization or session failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    createGoogleLinkNonce: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["GoogleLinkNonceRequest"];
+            };
+        };
+        responses: {
+            /** @description The nonce to pass to Google Identity Services for explicit linking. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleLinkNonce"];
+                };
+            };
+            /** @description Google linking is disabled, the Reader session is unavailable, or the request origin is not authorized. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    linkReaderWithGoogle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["GoogleLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description The Google identity was linked to this Reader or was already linked to it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleLinkResult"];
+                };
+            };
+            /** @description The Google credential, intent, Reader session or identity reservation is invalid. */
             default: {
                 headers: {
                     [name: string]: unknown;

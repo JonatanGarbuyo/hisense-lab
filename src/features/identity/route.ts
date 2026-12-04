@@ -58,6 +58,10 @@ import {
   GoogleLoginNonceRequestSchema,
   GoogleLoginRequestSchema,
   GoogleLoginResultSchema,
+  GoogleLinkNonceRequestSchema,
+  GoogleLinkNonceSchema,
+  GoogleLinkRequestSchema,
+  GoogleLinkResultSchema,
   AdminEffectivePasswordPolicySchema,
   AdminPasswordPolicyEditRequestSchema,
   AdminPasswordPolicySaveResultSchema,
@@ -769,6 +773,50 @@ export const googleLoginRoute = createRoute({
       description: 'The standard Reader session cookie was established.',
     },
     ...problemResponses('Credential, nonce, authorization or session failure.'),
+  },
+});
+
+export const googleLinkNonceRoute = createRoute({
+  method: 'post',
+  path: '/auth/google/link/nonce',
+  operationId: 'createGoogleLinkNonce',
+  summary: 'Create a one-time Google link intent for the current Reader session',
+  description:
+    'Requires a live Reader session. Creates a short-lived nonce bound to the same Reader, session and browser for an explicit Google identity-link confirmation.',
+  tags: ['identity'],
+  request: {
+    body: { content: { 'application/json': { schema: GoogleLinkNonceRequestSchema } } },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: GoogleLinkNonceSchema } },
+      description: 'The nonce to pass to Google Identity Services for explicit linking.',
+    },
+    ...problemResponses(
+      'Google linking is disabled, the Reader session is unavailable, or the request origin is not authorized.',
+    ),
+  },
+});
+
+export const googleLinkRoute = createRoute({
+  method: 'post',
+  path: '/auth/google/link',
+  operationId: 'linkReaderWithGoogle',
+  summary: 'Link a Google identity to the current Reader session',
+  description:
+    'Validates a Google ID token and the one-time intent created by the current Reader session. Adds the verified Google subject only to that same Reader and never changes the Reader email or another association.',
+  tags: ['identity'],
+  request: {
+    body: { content: { 'application/json': { schema: GoogleLinkRequestSchema } } },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: GoogleLinkResultSchema } },
+      description: 'The Google identity was linked to this Reader or was already linked to it.',
+    },
+    ...problemResponses(
+      'The Google credential, intent, Reader session or identity reservation is invalid.',
+    ),
   },
 });
 

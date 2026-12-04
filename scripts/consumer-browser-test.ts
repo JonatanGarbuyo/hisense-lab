@@ -447,6 +447,49 @@ export default {
       body: JSON.stringify({ readerId: registrationValue.id, subject: FIXTURE_GOOGLE_SUBJECT }),
     });
     assert(linkedFixture.ok, 'test fixture links only the synthetic Google subject');
+
+    phase = 'explicit Google link is bound to the live Reader session';
+    const explicitLinkResult = await browserJson(
+      page,
+      `
+        return await new Promise((resolve, reject) => {
+          const sdk = {
+            initialize(options) { this.callback = options.callback; this.nonce = options.nonce; },
+            async renderButton() {
+              const response = await fetch('/__fixture/google-credential', {
+                method: 'POST', headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ nonce: this.nonce, email: 'unrelated-google-mailbox@gmail.com', subject: 'browser-explicit-google-subject' }),
+              });
+              this.callback(await response.json());
+            },
+            prompt() { throw new Error('explicit linking never invokes One Tap'); },
+          };
+          void ConsumerClient.initializeGoogleIdentityLink({
+            client: window.__consumer,
+            sdk,
+            clientId: ${JSON.stringify(FIXTURE_GOOGLE_CLIENT_ID)},
+            onLinked: resolve,
+            onError: (error) => resolve({ code: error.code }),
+          }).then((link) => link.renderButton({})).catch(reject);
+        });
+      `,
+    );
+    assert(
+      asRecord(explicitLinkResult)?.kind === 'linked',
+      'explicit GIS button callback links the Google identity through the ConsumerClient',
+    );
+    const explicitLinkState = await browserJson(
+      page,
+      'return await window.__consumer.getSnapshot();',
+    );
+    assert(
+      asRecord(explicitLinkState)?.subject === loginRecord.subject,
+      'explicit linking preserves the current Reader State subject',
+    );
+    assert(
+      (await page.evaluate<string>('window.location.search')) === '',
+      'explicit linking does not transport credentials through a URL',
+    );
     const publicConfig = asRecord(await browserJson(page, 'return await client.getAuthConfig();'));
     assert(
       asRecord(publicConfig?.googleLogin)?.enabled === true &&

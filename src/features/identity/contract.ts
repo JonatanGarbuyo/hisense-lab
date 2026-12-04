@@ -70,6 +70,28 @@ export const GoogleLoginResultSchema = z
   ])
   .openapi('GoogleLoginResult');
 
+export const GoogleLinkNonceRequestSchema = z.object({}).strict().openapi('GoogleLinkNonceRequest');
+
+export const GoogleLinkNonceSchema = z
+  .object({
+    nonce: z.string().min(32).max(128),
+    expiresInSeconds: z.number().int().min(1).max(300),
+  })
+  .strict()
+  .openapi('GoogleLinkNonce');
+
+export const GoogleLinkRequestSchema = z
+  .object({ credential: z.string().min(1).max(8192) })
+  .strict()
+  .openapi('GoogleLinkRequest');
+
+export const GoogleLinkResultSchema = z
+  .discriminatedUnion('kind', [
+    z.object({ kind: z.literal('linked') }).strict(),
+    z.object({ kind: z.literal('already-linked') }).strict(),
+  ])
+  .openapi('GoogleLinkResult');
+
 export const AdminEffectivePasswordPolicySchema = z
   .object({
     policy: PasswordPolicySchema,
@@ -1323,6 +1345,9 @@ export type AdminEffectivePasswordPolicy = z.infer<typeof AdminEffectivePassword
 export type GoogleLoginNonce = z.infer<typeof GoogleLoginNonceSchema>;
 export type GoogleLoginRequest = z.infer<typeof GoogleLoginRequestSchema>;
 export type GoogleLoginResult = z.infer<typeof GoogleLoginResultSchema>;
+export type GoogleLinkNonce = z.infer<typeof GoogleLinkNonceSchema>;
+export type GoogleLinkRequest = z.infer<typeof GoogleLinkRequestSchema>;
+export type GoogleLinkResult = z.infer<typeof GoogleLinkResultSchema>;
 export type AdminPasswordPolicyEditRequest = z.infer<typeof AdminPasswordPolicyEditRequestSchema>;
 export type AdminPasswordPolicySaveResult = z.infer<typeof AdminPasswordPolicySaveResultSchema>;
 export type AdminPasswordPolicyResetPreview = z.infer<typeof AdminPasswordPolicyResetPreviewSchema>;

@@ -21,6 +21,7 @@ export type { PasswordPolicyEvaluation, PasswordPolicyRule } from '../password-p
 
 export type AuthoritativeSessionStatus = 'unknown' | 'authenticated' | 'anonymous';
 export type AuthConfig = components['schemas']['AuthConfig'];
+export type ConsumerGoogleLinkResult = components['schemas']['GoogleLinkResult'];
 export type PasswordPolicy = AuthConfig['passwordPolicy'];
 
 export interface ConsumerReaderState extends VerifiedReaderState {
@@ -187,6 +188,8 @@ export interface ConsumerClient {
   getAuthConfig(): Promise<AuthConfig>;
   beginGoogleLogin(): Promise<{ readonly nonce: string }>;
   loginWithGoogleCredential(credential: string): Promise<ConsumerReaderState>;
+  beginGoogleLink(): Promise<{ readonly nonce: string }>;
+  linkGoogleWithCredential(credential: string): Promise<ConsumerGoogleLinkResult>;
   login(input: ConsumerLoginInput): Promise<ConsumerReaderState>;
   getSnapshot(): Promise<ConsumerReaderState | null>;
   refreshReaderState(): Promise<ConsumerReaderState>;
@@ -672,6 +675,53 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
           throw new ConsumerClientError('unauthenticated', 'Session was not active.');
         }
         return state;
+      }),
+    beginGoogleLink: async () => {
+      try {
+        const response = await api.POST('/v1/auth/google/link/nonce', {
+          body: {},
+          credentials: 'include',
+        });
+        if (response.data !== undefined) return { nonce: response.data.nonce };
+        throw toClientError(response.error, response.response.status, 'starting Google linking');
+      } catch (error) {
+        if (error instanceof ConsumerClientError) throw error;
+        throw new ConsumerClientError('network-unavailable', 'Identity service is unreachable.');
+      }
+    },
+    linkGoogleWithCredential: (credential) =>
+      coordinateAuthMutation(async (authMutationVersion) => {
+        const attemptGeneration = generation;
+        let response;
+        try {
+          response = await api.POST('/v1/auth/google/link', {
+            body: { credential },
+            credentials: 'include',
+          });
+        } catch {
+          throw new ConsumerClientError('network-unavailable', 'Identity service is unreachable.');
+        }
+        if (response.data === undefined) {
+          const error = toClientError(response.error, response.response.status, 'linking Google');
+          if (error.code === 'google-identity-unavailable') {
+            throw new ConsumerClientError(
+              error.code,
+              'This Google identity cannot be linked to the signed-in account.',
+              response.response.status,
+            );
+          }
+          throw error;
+        }
+        if (
+          attemptGeneration !== generation ||
+          (authMutationVersion !== undefined && readAuthMutationVersion() !== authMutationVersion)
+        ) {
+          throw new ConsumerClientError(
+            'unauthenticated',
+            'Authentication changed while linking Google.',
+          );
+        }
+        return response.data;
       }),
     login: (input) =>
       coordinateAuthMutation(async (authMutationVersion) => {

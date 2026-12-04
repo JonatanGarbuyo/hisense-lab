@@ -1,4 +1,4 @@
-import type { ConsumerClient, ConsumerReaderState } from './client.js';
+import type { ConsumerClient, ConsumerGoogleLinkResult, ConsumerReaderState } from './client.js';
 
 export interface GoogleIdentityCredentialResponse {
   readonly credential: string;
@@ -17,6 +17,10 @@ export interface GoogleIdentitySdk {
 export interface GoogleIdentityLogin {
   renderButton(target: object, options?: Record<string, unknown>): void;
   promptOneTap(): void;
+}
+
+export interface GoogleIdentityLink {
+  renderButton(target: object, options?: Record<string, unknown>): void;
 }
 
 // GIS sends the same credential response shape to the official button and
@@ -42,6 +46,31 @@ export async function initializeGoogleIdentityLogin(input: {
     },
     promptOneTap: () => {
       input.sdk.prompt();
+    },
+  };
+}
+
+// Explicit linking is intentionally button-only: the consumer must invoke this
+// from its signed-in account flow, and no One Tap prompt can link in the
+// background. The confirmed GIS callback completes the session-bound intent.
+export async function initializeGoogleIdentityLink(input: {
+  readonly client: Pick<ConsumerClient, 'beginGoogleLink' | 'linkGoogleWithCredential'>;
+  readonly sdk: GoogleIdentitySdk;
+  readonly clientId: string;
+  readonly onLinked: (result: ConsumerGoogleLinkResult) => void;
+  readonly onError: (error: unknown) => void;
+}): Promise<GoogleIdentityLink> {
+  const { nonce } = await input.client.beginGoogleLink();
+  const callback = (response: GoogleIdentityCredentialResponse): void => {
+    void input.client
+      .linkGoogleWithCredential(response.credential)
+      .then(input.onLinked)
+      .catch(input.onError);
+  };
+  input.sdk.initialize({ client_id: input.clientId, nonce, callback });
+  return {
+    renderButton: (target, options) => {
+      input.sdk.renderButton(target, options);
     },
   };
 }

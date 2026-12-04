@@ -301,6 +301,19 @@ export const readerGoogleLoginAttempt = sqliteTable(
   (table) => [index('reader_google_login_attempt_expiry_idx').on(table.expiresAt)],
 );
 
+export const readerGoogleLinkAttempt = sqliteTable(
+  'reader_google_link_attempt',
+  {
+    nonceDigest: text('nonce_digest').primaryKey(),
+    browserDigest: text('browser_digest').notNull(),
+    readerId: text('reader_id').notNull(),
+    sessionId: text('session_id').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+    consumedAt: integer('consumed_at'),
+  },
+  (table) => [index('reader_google_link_attempt_expiry_idx').on(table.expiresAt)],
+);
+
 export const administratorAccessState = sqliteTable('administrator_access_state', {
   userId: text('user_id')
     .primaryKey()
