@@ -228,9 +228,7 @@ function Activity({ userId }: { userId: string }) {
       <ol className="space-y-3">
         {events.map((event) => (
           <li key={event.id} className="rounded-md border p-3">
-            <strong>
-              {event.type === 'google-identity-linked' ? 'Google vinculado' : event.type}
-            </strong>
+            <strong>{activityEventTitle(event)}</strong>
             {event.type === 'google-identity-linked' ? (
               <p>Proveedor: Google. Modalidad: {googleLinkModeLabel(event.metadata)}.</p>
             ) : null}
@@ -253,6 +251,17 @@ function Activity({ userId }: { userId: string }) {
       ) : null}
     </div>
   );
+}
+
+function activityEventTitle(event: AdminReaderActivity['items'][number]): string {
+  if (event.type === 'google-identity-linked') return 'Google vinculado';
+  if (event.type !== 'social-identity-unlinked') return event.type;
+
+  const provider =
+    event.metadata !== null && 'provider' in event.metadata ? event.metadata.provider : undefined;
+  if (provider === 'google') return 'Google desvinculado';
+  if (provider === 'facebook') return 'Facebook desvinculado';
+  return 'Proveedor desvinculado';
 }
 
 function googleLinkModeLabel(metadata: AdminReaderActivity['items'][number]['metadata']): string {

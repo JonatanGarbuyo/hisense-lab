@@ -2619,7 +2619,38 @@ export async function runAdminBrowserTest(): Promise<void> {
         result, request_id, problem_code, metadata)
        VALUES ('${googleLinkEventId}', 1, 'google-identity-linked', ${String(Date.now())},
          'reader', '${regularDetailId}', 'reader', '${regularDetailId}', 'success',
-         'admin-browser-google-link-fixture', NULL, '{"provider":"google","mode":"explicit"}')`,
+          'admin-browser-google-link-fixture', NULL, '{"provider":"google","mode":"explicit"}')`,
+    );
+    const unlinkActivityFixtureIds = [
+      crypto.randomUUID(),
+      crypto.randomUUID(),
+      crypto.randomUUID(),
+    ];
+    const [googleUnlinkedActivityId, facebookUnlinkedActivityId, unknownUnlinkedActivityId] =
+      unlinkActivityFixtureIds;
+    assert(
+      googleUnlinkedActivityId !== undefined &&
+        facebookUnlinkedActivityId !== undefined &&
+        unknownUnlinkedActivityId !== undefined,
+      'social unlink activity fixture ids allocated',
+    );
+    const activityFixtureAt = Date.now();
+    await sql(
+      `INSERT INTO identity_event
+       (id, version, type, occurred_at, actor_realm, actor_id, subject_realm, subject_id,
+        result, request_id, problem_code, metadata)
+       VALUES ('${googleUnlinkedActivityId}', 1, 'social-identity-unlinked', ${String(activityFixtureAt + 3000)},
+         'administrator', 'fixture-admin', 'reader', '${regularDetailId}', 'success',
+         'admin-browser-google-unlink-fixture', NULL,
+         '{"associationId":"${noOpAssociation}","provider":"google","revision":2}'),
+              ('${facebookUnlinkedActivityId}', 1, 'social-identity-unlinked', ${String(activityFixtureAt + 2000)},
+         'administrator', 'fixture-admin', 'reader', '${regularDetailId}', 'success',
+         'admin-browser-facebook-unlink-fixture', NULL,
+         '{"associationId":"${facebookAssociation}","provider":"facebook","revision":2}'),
+              ('${unknownUnlinkedActivityId}', 1, 'social-identity-unlinked', ${String(activityFixtureAt + 1000)},
+         'administrator', 'fixture-admin', 'reader', '${regularDetailId}', 'success',
+         'admin-browser-unknown-unlink-fixture', NULL,
+         '{"associationId":"${finalGoogleAssociation}","revision":2}')`,
     );
     await searchBox.fill(regular);
     await page.getByText('1 usuario en total', { exact: true }).waitFor();
@@ -3005,6 +3036,22 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page
       .getByText('Proveedor: Google. Modalidad: confirmación explícita.', { exact: true })
       .waitFor();
+    phase = 'Google, Facebook, and unknown-provider unlink activity labels';
+    const googleUnlinkedLabel = page.getByText('Google desvinculado', { exact: true });
+    const facebookUnlinkedLabel = page.getByText('Facebook desvinculado', { exact: true });
+    const unknownUnlinkedLabel = page.getByText('Proveedor desvinculado', { exact: true });
+    await googleUnlinkedLabel.waitFor();
+    await facebookUnlinkedLabel.waitFor();
+    await unknownUnlinkedLabel.waitFor();
+    for (const label of [googleUnlinkedLabel, facebookUnlinkedLabel, unknownUnlinkedLabel]) {
+      const rowText = await label.locator('xpath=ancestor::li[1]').innerText();
+      assert(/\d/.test(rowText), 'social unlink activity keeps its existing event date');
+    }
+    await sql(
+      `DELETE FROM identity_event WHERE id IN (${unlinkActivityFixtureIds
+        .map((id) => `'${id}'`)
+        .join(', ')})`,
+    );
     await selectTab(page, 'Ciclo de vida');
     phase = 'deletion lifecycle panel visible';
     await page.getByRole('heading', { name: 'Solicitud de eliminación', exact: true }).waitFor();
