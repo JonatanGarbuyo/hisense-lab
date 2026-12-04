@@ -1,11 +1,13 @@
 import { drizzleAdapter } from '@better-auth/drizzle-adapter';
 import type { D1Database } from '@cloudflare/workers-types';
 import { betterAuth } from 'better-auth';
-import { createEmailVerificationToken } from 'better-auth/api';
+import { createAuthEndpoint, createEmailVerificationToken } from 'better-auth/api';
+import { setSessionCookie } from 'better-auth/cookies';
 import { admin } from 'better-auth/plugins/admin';
 import { jwt } from 'better-auth/plugins/jwt';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
+import { z } from 'zod';
 import { jwtVerify } from 'jose';
 import {
   ADMIN_RESET_PASSWORD_ACTION_PATH,
@@ -163,7 +165,61 @@ async function isLegacyAdministratorInReaderRealm(db: D1Database, email: string)
 export function createIdentityAuth(input: IdentityAuthInput) {
   return betterAuth({
     ...sharedOptions(input),
+    plugins: [googleReaderSessionPlugin(input.db)],
   });
+}
+
+// This narrowly scoped server-only Better Auth capability re-resolves the
+// existing Google association from the verified `sub` before creating a
+// Reader session. `createAuthEndpoint.serverOnly` has no URL, is omitted from
+// Better Auth's HTTP router/OpenAPI, and gives the standard cookie helper its
+// real engine endpoint context. It is never added to the Administrator realm.
+function googleReaderSessionPlugin(db: D1Database) {
+  return {
+    id: 'google-reader-session-internal',
+    endpoints: {
+      issueGoogleReaderSession: createAuthEndpoint.serverOnly(
+        {
+          method: 'POST',
+          body: z.object({ subject: z.string().min(1).max(255) }).strict(),
+        },
+        async (ctx) => {
+          const associations = await db
+            .prepare(
+              `SELECT reader.id AS id
+               FROM account AS google_account
+               JOIN "user" AS reader ON reader.id = google_account.user_id
+               LEFT JOIN reader_access_state AS access ON access.user_id = reader.id
+               WHERE google_account.provider_id = 'google'
+                 AND google_account.account_id = ?
+                 AND (reader.role IS NULL OR reader.role != 'admin')
+                 AND reader.email_verified = 1
+                 AND COALESCE(access.state, 'active') = 'active'
+                 AND NOT EXISTS (
+                   SELECT 1 FROM reader_deletion_request AS deletion
+                   WHERE deletion.user_id = reader.id
+                     AND deletion.state IN ('pending_review', 'approved')
+                 )
+               LIMIT 2`,
+            )
+            .bind(ctx.body.subject)
+            .all<{ id: string }>();
+          const association = associations.results[0];
+          if (associations.results.length !== 1 || association === undefined) {
+            throw ctx.error('UNAUTHORIZED');
+          }
+
+          const identity = await ctx.context.internalAdapter.findUserById(association.id);
+          if (!identity?.emailVerified) {
+            throw ctx.error('UNAUTHORIZED');
+          }
+          const session = await ctx.context.internalAdapter.createSession(identity.id);
+          await setSessionCookie(ctx, { session, user: identity });
+          return ctx.json({ authenticated: true as const });
+        },
+      ),
+    },
+  };
 }
 
 // Administrator engine context. Its adapter sees only the Admin tables, and

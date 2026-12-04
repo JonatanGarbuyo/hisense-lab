@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium, type Browser, type Page } from 'playwright-core';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const exec = promisify(execFile);
@@ -19,6 +20,8 @@ const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
 const FIXTURE_ISSUER = 'https://consumer-fixture.example';
 const FIXTURE_AUDIENCE = 'consumer-fixture-reader-state';
 const FIXTURE_TTL_SECONDS = '120';
+const FIXTURE_GOOGLE_CLIENT_ID = '1234567890-browser-fixture.apps.googleusercontent.com';
+const FIXTURE_GOOGLE_SUBJECT = 'browser-google-subject-fixture';
 // Two separate real document URLs on the Worker origin. These service-owned
 // fallback pages need no frontend build and make no requests without a query
 // token, so every counted identity call comes from the shipped client.
@@ -175,6 +178,13 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 // the mailbox route exists only in this disposable loopback fixture.
 export async function runConsumerBrowserTest(): Promise<void> {
   const state = await mkdtemp(join(tmpdir(), 'user-service-consumer-'));
+  const port = await availablePort();
+  const base = `http://127.0.0.1:${String(port)}`;
+  const googleKeyPair = await generateKeyPair('RS256', { modulusLength: 2048 });
+  const googlePublicJwk = {
+    ...(await exportJWK(googleKeyPair.publicKey)),
+    kid: 'browser-fixture-key',
+  };
   let worker: ChildProcess | undefined;
   let browser: Browser | undefined;
   let diagnosticPage: Page | undefined;
@@ -193,10 +203,19 @@ export async function runConsumerBrowserTest(): Promise<void> {
       `
 import { createApp } from ${JSON.stringify(join(root, 'src/app.ts'))};
 import { InMemoryAuthMailer } from ${JSON.stringify(join(root, 'src/features/identity/index.ts'))};
+const googlePublicKey = crypto.subtle.importKey('jwk', ${JSON.stringify(googlePublicJwk)}, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
 const mailer = new InMemoryAuthMailer();
-const app = createApp({ authMailer: mailer });
+const app = createApp({ authMailer: mailer, googleCredentialKeyResolver: async () => googlePublicKey });
 export default {
   fetch(request, env, context) {
+    if (new URL(request.url).pathname === '/__fixture/link-google' && request.method === 'POST') {
+      return (async () => {
+        const input = await request.json();
+        await env.DB.prepare("INSERT INTO account (id, account_id, provider_id, user_id, created_at, updated_at) VALUES (?, ?, 'google', ?, ?, ?)")
+          .bind('browser-google-account-fixture', input.subject, input.readerId, Math.floor(Date.now() / 1000), Math.floor(Date.now() / 1000)).run();
+        return Response.json({ linked: true }, { headers: { 'cache-control': 'no-store' } });
+      })();
+    }
     if (new URL(request.url).pathname === '/__fixture/verification-mail') {
       const message = mailer.sent.at(-1);
       return Response.json({ token: message?.token ?? null }, { headers: { 'cache-control': 'no-store' } });
@@ -218,15 +237,13 @@ export default {
         )
         .replace(
           '"ENVIRONMENT": "local",',
-          `"ENVIRONMENT": "local",\n    "AUTH_JWT_ISSUER": ${JSON.stringify(FIXTURE_ISSUER)},\n    "AUTH_READER_STATE_AUDIENCE": ${JSON.stringify(FIXTURE_AUDIENCE)},\n    "AUTH_READER_STATE_TTL_SECONDS": ${JSON.stringify(FIXTURE_TTL_SECONDS)},`,
+          `"ENVIRONMENT": "local",\n    "AUTH_JWT_ISSUER": ${JSON.stringify(FIXTURE_ISSUER)},\n    "AUTH_READER_STATE_AUDIENCE": ${JSON.stringify(FIXTURE_AUDIENCE)},\n    "AUTH_READER_STATE_TTL_SECONDS": ${JSON.stringify(FIXTURE_TTL_SECONDS)},\n    "AUTH_GOOGLE_ENABLED": "true",\n    "AUTH_GOOGLE_CLIENT_ID": ${JSON.stringify(FIXTURE_GOOGLE_CLIENT_ID)},\n    "AUTH_CONSUMER_ORIGINS": ${JSON.stringify(base)},`,
         ),
     );
     const cli = join(root, 'node_modules/wrangler/bin/wrangler.js');
     const flags = ['--config', config, '--env-file', envFile, '--local', '--persist-to', persist];
     await command('isolated migrations', [cli, 'd1', 'migrations', 'apply', 'DB', ...flags]);
-    const port = await availablePort();
     const inspectorPort = await availablePort();
-    const base = `http://127.0.0.1:${String(port)}`;
     const processState = { spawnFailed: false };
     worker = spawn(
       process.execPath,
@@ -310,6 +327,28 @@ export default {
     // navigation. Strip only the document CSP in this test fixture so that
     // this harness injection does not become a production CSP exception.
     await context.route('**/*', async (route) => {
+      if (new URL(route.request().url()).pathname === '/__fixture/google-credential') {
+        const input = route.request().postDataJSON() as { nonce?: unknown };
+        assert(
+          typeof input.nonce === 'string',
+          'fake GIS requests a nonce-bound fixture credential',
+        );
+        const now = Math.floor(Date.now() / 1_000);
+        const credential = await new SignJWT({ nonce: input.nonce, email })
+          .setProtectedHeader({ alg: 'RS256', kid: 'browser-fixture-key' })
+          .setIssuer('https://accounts.google.com')
+          .setAudience(FIXTURE_GOOGLE_CLIENT_ID)
+          .setSubject(FIXTURE_GOOGLE_SUBJECT)
+          .setIssuedAt(now)
+          .setExpirationTime(now + 300)
+          .sign(googleKeyPair.privateKey);
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ credential }),
+        });
+        return;
+      }
       if (route.request().resourceType() !== 'document') {
         await route.continue();
         return;
@@ -321,6 +360,39 @@ export default {
     });
     const tracker = createTracker();
     tracker.watch(page);
+    const googleResponseStatuses: string[] = [];
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname !== '/v1/auth/google/login') return;
+      const payloadShape = (() => {
+        try {
+          const payload = asRecord(request.postDataJSON());
+          const credential = payload?.credential;
+          return `keys=${Object.keys(payload ?? {}).join(',')};credential=${typeof credential}:${typeof credential === 'string' ? String(credential.length) : 'n/a'}`;
+        } catch {
+          return `content-type=${request.headers()['content-type'] ?? 'missing'}`;
+        }
+      })();
+      googleResponseStatuses.push(`request:${payloadShape}`);
+    });
+    page.on('response', (response) => {
+      const pathname = new URL(response.url()).pathname;
+      if (pathname.startsWith('/v1/auth/google/') || pathname === '/v1/auth/reader-state') {
+        const responseIndex =
+          googleResponseStatuses.push(`${pathname}:${String(response.status())}:pending`) - 1;
+        void response
+          .json()
+          .then((payload: unknown) => {
+            const record = asRecord(payload);
+            const code = typeof record?.code === 'string' ? record.code : 'ok';
+            googleResponseStatuses[responseIndex] =
+              `${pathname}:${String(response.status())}:${code}`;
+          })
+          .catch(() => {
+            googleResponseStatuses[responseIndex] =
+              `${pathname}:${String(response.status())}:unreadable`;
+          });
+      }
+    });
 
     phase = 'register and login';
     const email = 'fixture-reader@example.com';
@@ -355,6 +427,79 @@ export default {
     assert(typeof loginRecord.subject === 'string', 'Reader State carries an opaque subject');
     assert(loginRecord.sessionStatus === 'authenticated', 'login confirms the live session');
     assert(typeof loginRecord.expiresAt === 'number', 'Reader State carries expiry');
+
+    phase = 'fake GIS button and One Tap share Reader login callback';
+    const registrationValue = asRecord(asRecord(registered)?.value);
+    assert(typeof registrationValue?.id === 'string', 'registered Reader id available to fixture');
+    const linkedFixture = await http('/__fixture/link-google', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ readerId: registrationValue.id, subject: FIXTURE_GOOGLE_SUBJECT }),
+    });
+    assert(linkedFixture.ok, 'test fixture links only the synthetic Google subject');
+    const publicConfig = asRecord(await browserJson(page, 'return await client.getAuthConfig();'));
+    assert(
+      asRecord(publicConfig?.googleLogin)?.enabled === true &&
+        asRecord(publicConfig?.googleLogin)?.clientId === FIXTURE_GOOGLE_CLIENT_ID,
+      'enabled Google Client ID is published in auth config',
+    );
+
+    const runFakeGisEntryPoint = async (entryPoint: 'button' | 'one-tap'): Promise<void> => {
+      let result: unknown;
+      try {
+        result = await browserJson(
+          page,
+          `
+          await window.__consumer.logout();
+          window.__googleResult = await new Promise((resolve, reject) => {
+            const sdk = {
+              initialize(options) { this.callback = options.callback; this.nonce = options.nonce; },
+              async renderButton() {
+                const response = await fetch('/__fixture/google-credential', {
+                  method: 'POST', headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ nonce: this.nonce }),
+                });
+                this.callback(await response.json());
+              },
+              async prompt() {
+                const response = await fetch('/__fixture/google-credential', {
+                  method: 'POST', headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ nonce: this.nonce }),
+                });
+                this.callback(await response.json());
+              },
+            };
+            void ConsumerClient.initializeGoogleIdentityLogin({
+              client: window.__consumer,
+              sdk,
+              clientId: ${JSON.stringify(FIXTURE_GOOGLE_CLIENT_ID)},
+              onAuthenticated: resolve,
+              onError: reject,
+            }).then((login) => {
+              if (${JSON.stringify(entryPoint)} === 'button') login.renderButton({});
+              else login.promptOneTap();
+            }).catch(reject);
+          });
+          return window.__googleResult;
+        `,
+        );
+      } catch (cause) {
+        await pause(50);
+        throw new Error(
+          `Fake GIS ${entryPoint} response statuses: ${googleResponseStatuses.join(',')}`,
+          { cause },
+        );
+      }
+      const googleState = asRecord(result);
+      assert(googleState !== null, `${entryPoint} receives Reader State`);
+      assert(googleState.subject === loginRecord.subject, `${entryPoint} keeps the linked Reader`);
+      assert(
+        googleState.sessionStatus === 'authenticated',
+        `${entryPoint} confirms Reader session`,
+      );
+    };
+    await runFakeGisEntryPoint('button');
+    await runFakeGisEntryPoint('one-tap');
 
     phase = 'valid Reader State navigation performs zero identity calls';
     tracker.reset();

@@ -14,6 +14,7 @@ import {
   resolveGatewayOrigins,
 } from '../../src/features/identity/origin-guard.js';
 import { validateSmtpSettings } from '../../src/features/identity/smtp-transport.js';
+import { resolveAuthPolicy } from '../../src/features/identity/policy.js';
 import type { NonSecretProfile } from '../../src/config/index.js';
 
 const DATABASE_ID_PATTERN =
@@ -36,6 +37,8 @@ export const ENVIRONMENT_VAR_NAMES = [
   'AUTH_EMAIL_PASSWORD_ENABLED',
   'AUTH_REQUIRE_EMAIL_VERIFICATION',
   'AUTH_SOCIAL_PROVIDERS',
+  'AUTH_GOOGLE_ENABLED',
+  'AUTH_GOOGLE_CLIENT_ID',
   'AUTH_EMAIL_VERIFICATION_TTL_SECONDS',
   'ADMIN_INVITATION_TTL_SECONDS',
   'AUTH_MAIL_TRANSPORT',
@@ -69,6 +72,10 @@ const SECRET_NAMES = new Set([
   'CLOUDFLARE_API_TOKEN',
 ]);
 const KNOWN_NAMES = new Set<string>(ENVIRONMENT_VAR_NAMES);
+const OPTIONAL_CONFIG_DEFAULTS = {
+  AUTH_GOOGLE_ENABLED: 'false',
+  AUTH_GOOGLE_CLIENT_ID: '',
+} as const;
 
 export type EnvironmentVarName = (typeof ENVIRONMENT_VAR_NAMES)[number];
 export type EnvironmentFile = Readonly<Record<EnvironmentVarName, string>>;
@@ -112,7 +119,9 @@ function parseLines(text: string): Map<string, string> {
     values.set(name, value.trim().replace(/^(['"])(.*)\1$/, '$2'));
   }
   for (const name of ENVIRONMENT_VAR_NAMES) {
-    if (name !== 'FILES_BUCKET' && !values.has(name)) {
+    if (name in OPTIONAL_CONFIG_DEFAULTS && !values.has(name)) {
+      values.set(name, OPTIONAL_CONFIG_DEFAULTS[name as keyof typeof OPTIONAL_CONFIG_DEFAULTS]);
+    } else if (name !== 'FILES_BUCKET' && !values.has(name)) {
       throw new Error(`Missing environment configuration key "${name}".`);
     }
     if (name === 'FILES_BUCKET' && !values.has(name)) values.set(name, '');
@@ -234,6 +243,7 @@ export function resolveEnvironmentDeployment(
     environment: target.environment,
     runtime: vars,
   }).config;
+  resolveAuthPolicy(applicationConfig);
   resolveReaderStateConfig({
     environment: 'local',
     issuer: file.AUTH_JWT_ISSUER,

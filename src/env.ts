@@ -35,6 +35,10 @@ export interface Env {
   // Comma-separated allowlist of locally usable social providers. Currently
   // recognized values are google and facebook; an empty value disables them.
   AUTH_SOCIAL_PROVIDERS?: string;
+  // Google Identity Services callback login. Disabled by default; the public
+  // Client ID is deployment configuration, never a client secret.
+  AUTH_GOOGLE_ENABLED?: string;
+  AUTH_GOOGLE_CLIENT_ID?: string;
   AUTH_EMAIL_VERIFICATION_TTL_SECONDS?: string;
   AUTH_PASSWORD_MIN_LENGTH?: string;
   AUTH_PASSWORD_MAX_LENGTH?: string;

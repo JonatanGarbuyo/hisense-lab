@@ -18,6 +18,12 @@ export {
   type PasswordPolicyEvaluation,
   type PasswordPolicyRule,
 } from './client.js';
+export { initializeGoogleIdentityLogin } from './google-identity.js';
+export type {
+  GoogleIdentityCredentialResponse,
+  GoogleIdentityLogin,
+  GoogleIdentitySdk,
+} from './google-identity.js';
 
 // Compatibility needed by the vendored RCH client test; remove only after a
 // separate RCH change moves that assertion behind its private storage seam.

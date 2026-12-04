@@ -185,6 +185,8 @@ export interface ConsumerRegisterInput {
 
 export interface ConsumerClient {
   getAuthConfig(): Promise<AuthConfig>;
+  beginGoogleLogin(): Promise<{ readonly nonce: string }>;
+  loginWithGoogleCredential(credential: string): Promise<ConsumerReaderState>;
   login(input: ConsumerLoginInput): Promise<ConsumerReaderState>;
   getSnapshot(): Promise<ConsumerReaderState | null>;
   refreshReaderState(): Promise<ConsumerReaderState>;
@@ -612,6 +614,47 @@ function createConsumerClientInternal(options: ConsumerClientTestOptions): Consu
         throw new ConsumerClientError('network-unavailable', 'The service is unreachable.');
       }
     },
+    beginGoogleLogin: async () => {
+      try {
+        const response = await api.POST('/v1/auth/google/nonce', {
+          body: {},
+          credentials: 'include',
+        });
+        if (response.data !== undefined) return { nonce: response.data.nonce };
+        throw toClientError(response.error, response.response.status, 'starting Google sign-in');
+      } catch (error) {
+        if (error instanceof ConsumerClientError) throw error;
+        throw new ConsumerClientError('network-unavailable', 'Identity service is unreachable.');
+      }
+    },
+    loginWithGoogleCredential: (credential) =>
+      coordinateAuthMutation(async (authMutationVersion) => {
+        clear('unknown');
+        const attemptGeneration = generation;
+        let response;
+        try {
+          response = await api.POST('/v1/auth/google/login', {
+            body: { credential },
+            credentials: 'include',
+          });
+        } catch {
+          throw new ConsumerClientError('network-unavailable', 'Identity service is unreachable.');
+        }
+        if (response.data === undefined) {
+          throw toClientError(response.error, response.response.status, 'signing in with Google');
+        }
+        if (attemptGeneration !== generation) {
+          throw new ConsumerClientError(
+            'unauthenticated',
+            'Authentication changed while signing in.',
+          );
+        }
+        const state = await issue(authMutationVersion);
+        if (state === null || attemptGeneration !== generation) {
+          throw new ConsumerClientError('unauthenticated', 'Session was not active.');
+        }
+        return state;
+      }),
     login: (input) =>
       coordinateAuthMutation(async (authMutationVersion) => {
         clear('unknown');

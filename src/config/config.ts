@@ -97,11 +97,10 @@ function normalizeEnvironmentName(value: string | undefined): ResolvedEnvironmen
   );
 }
 
-function parseBooleanFlag(name: string, value: string): void {
+function parseBooleanFlag(name: string, value: string): boolean {
   const normalized = value.trim().toLowerCase();
-  if (normalized === 'true' || normalized === 'false') {
-    return;
-  }
+  if (normalized === 'true') return true;
+  if (normalized === 'false') return false;
   throw new Error(`Configuration error: ${name} must be "true" or "false".`);
 }
 
@@ -109,6 +108,15 @@ function validateProfile(config: NonSecretProfile): void {
   parseBooleanFlag('AUTH_REGISTRATION_ENABLED', config.AUTH_REGISTRATION_ENABLED);
   parseBooleanFlag('AUTH_EMAIL_PASSWORD_ENABLED', config.AUTH_EMAIL_PASSWORD_ENABLED);
   parseBooleanFlag('AUTH_REQUIRE_EMAIL_VERIFICATION', config.AUTH_REQUIRE_EMAIL_VERIFICATION);
+  const googleEnabled = parseBooleanFlag('AUTH_GOOGLE_ENABLED', config.AUTH_GOOGLE_ENABLED);
+  if (
+    googleEnabled &&
+    !/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(config.AUTH_GOOGLE_CLIENT_ID)
+  ) {
+    throw new Error(
+      'Configuration error: AUTH_GOOGLE_CLIENT_ID must be a Google web client ID when AUTH_GOOGLE_ENABLED is true.',
+    );
+  }
   const socialProviders = config.AUTH_SOCIAL_PROVIDERS.split(',').map((provider) =>
     provider.trim(),
   );

@@ -635,6 +635,7 @@ async function administratorInvitationAcceptance(
           minDigits: 1,
           minSymbols: 1,
         },
+        googleLogin: { enabled: false },
       }),
     }),
   );

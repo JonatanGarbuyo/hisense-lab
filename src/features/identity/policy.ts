@@ -1,5 +1,6 @@
 import type { Env } from '../../env.js';
 import type { PasswordPolicy } from './password-policy.js';
+import { resolveConsumerOrigins } from './origin-guard.js';
 
 // Application-owned authentication policy (ADR-0005). Deployment-level
 // configuration that controls supported authentication behaviour without
@@ -15,6 +16,8 @@ export interface AuthPolicy {
   // The initial deployment requires verification (GLOSSARY.md).
   readonly requireEmailVerification: boolean;
   readonly socialProviders: readonly SocialProvider[];
+  readonly googleLogin:
+    { readonly enabled: false } | { readonly enabled: true; readonly clientId: string };
   // Lifetime of Better Auth verification tokens, in seconds.
   readonly emailVerificationTTLSeconds: number;
   readonly passwordPolicy: PasswordPolicy;
@@ -35,6 +38,7 @@ export const DEFAULT_AUTH_POLICY: AuthPolicy = {
   emailPasswordEnabled: true,
   requireEmailVerification: true,
   socialProviders: [],
+  googleLogin: { enabled: false },
   emailVerificationTTLSeconds: 3600,
   passwordPolicy: {
     minLength: 8,
@@ -96,6 +100,9 @@ export function resolveAuthPolicy(
     | 'AUTH_EMAIL_PASSWORD_ENABLED'
     | 'AUTH_REQUIRE_EMAIL_VERIFICATION'
     | 'AUTH_SOCIAL_PROVIDERS'
+    | 'AUTH_GOOGLE_ENABLED'
+    | 'AUTH_GOOGLE_CLIENT_ID'
+    | 'AUTH_CONSUMER_ORIGINS'
     | 'AUTH_EMAIL_VERIFICATION_TTL_SECONDS'
     | 'AUTH_PASSWORD_MIN_LENGTH'
     | 'AUTH_PASSWORD_MAX_LENGTH'
@@ -135,6 +142,7 @@ export function resolveAuthPolicy(
       'AUTH_REQUIRE_EMAIL_VERIFICATION',
     ),
     socialProviders: parseSocialProviders(env.AUTH_SOCIAL_PROVIDERS),
+    googleLogin: resolveGoogleLogin(env),
     emailVerificationTTLSeconds: parsePositiveInteger(
       env.AUTH_EMAIL_VERIFICATION_TTL_SECONDS,
       DEFAULT_AUTH_POLICY.emailVerificationTTLSeconds,
@@ -158,4 +166,19 @@ export function resolveAuthPolicy(
       ),
     },
   };
+}
+
+function resolveGoogleLogin(
+  env: Pick<Env, 'AUTH_GOOGLE_ENABLED' | 'AUTH_GOOGLE_CLIENT_ID' | 'AUTH_CONSUMER_ORIGINS'>,
+): AuthPolicy['googleLogin'] {
+  const enabled = parseFlag(env.AUTH_GOOGLE_ENABLED, false, 'AUTH_GOOGLE_ENABLED');
+  if (!enabled) return { enabled: false };
+  const clientId = env.AUTH_GOOGLE_CLIENT_ID?.trim() ?? '';
+  if (!/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId)) {
+    throw new Error('Invalid AUTH_GOOGLE_CLIENT_ID for enabled Google login.');
+  }
+  if (resolveConsumerOrigins(env.AUTH_CONSUMER_ORIGINS).length === 0) {
+    throw new Error('AUTH_CONSUMER_ORIGINS must include an exact origin for enabled Google login.');
+  }
+  return { enabled: true, clientId };
 }

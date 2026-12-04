@@ -413,6 +413,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/google/nonce": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a browser-bound one-time nonce for Google login
+         * @description Creates a short-lived nonce for a Google Identity Services callback and binds it to an HttpOnly browser cookie. The button and One Tap use this same operation.
+         */
+        post: operations["createGoogleLoginNonce"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/google/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign in a linked Reader with a Google Identity Services credential
+         * @description Validates a Google ID token and its browser-bound one-use nonce, then authenticates only an eligible Reader already linked by Google sub. It never creates or links identities.
+         */
+        post: operations["loginReaderWithGoogle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/settings/password-policy": {
         parameters: {
             query?: never;
@@ -1476,6 +1516,14 @@ export interface components {
         AuthConfig: {
             capabilities: components["schemas"]["AuthCapabilities"];
             passwordPolicy: components["schemas"]["PasswordPolicy"];
+            googleLogin: {
+                /** @enum {boolean} */
+                enabled: false;
+            } | {
+                /** @enum {boolean} */
+                enabled: true;
+                clientId: string;
+            };
         };
         AuthCapabilities: {
             registration: boolean;
@@ -1496,6 +1544,18 @@ export interface components {
             minDigits: number;
             /** @example 0 */
             minSymbols: number;
+        };
+        GoogleLoginNonce: {
+            nonce: string;
+            expiresInSeconds: number;
+        };
+        GoogleLoginNonceRequest: Record<string, never>;
+        GoogleLoginResult: {
+            /** @enum {boolean} */
+            authenticated: true;
+        };
+        GoogleLoginRequest: {
+            credential: string;
         };
         AdminEffectivePasswordPolicy: {
             policy: components["schemas"]["PasswordPolicy"];
@@ -3109,6 +3169,72 @@ export interface operations {
                 };
             };
             /** @description Configuration failure as RFC 9457 Problem Details. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    createGoogleLoginNonce: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["GoogleLoginNonceRequest"];
+            };
+        };
+        responses: {
+            /** @description The nonce to pass to Google Identity Services. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleLoginNonce"];
+                };
+            };
+            /** @description Google login is disabled or the request origin is not authorized. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    loginReaderWithGoogle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["GoogleLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description The standard Reader session cookie was established. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleLoginResult"];
+                };
+            };
+            /** @description Credential, nonce, authorization or session failure. */
             default: {
                 headers: {
                     [name: string]: unknown;

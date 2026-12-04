@@ -53,7 +53,8 @@ export type ProblemCode =
   | 'email-change-not-found'
   | 'active-deletion-request'
   | 'deletion-request-not-found'
-  | 'password-policy-invalid';
+  | 'password-policy-invalid'
+  | 'google-login-disabled';
 
 export interface CreateProblemInput<TCode extends string = ProblemCode> {
   status: number;

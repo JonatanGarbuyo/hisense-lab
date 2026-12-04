@@ -26,7 +26,7 @@ describe('version manifests', () => {
       /BETTER_AUTH_SECRET|RESEND_API_KEY|SMTP_USER|SMTP_PASSWORD|secret-marker/,
     );
     expect(manifest.fingerprint).toBe(
-      '1b76f0e165c1cb54ceb7371e213888c6140ff376d071b2fee039c0c10ad7d768',
+      'f2019de30a1023491c4d847cd1ca9ab78e3333cfc2bd53ff847ebc7b68bb69d7',
     );
     expect(
       parseVersionManifest({

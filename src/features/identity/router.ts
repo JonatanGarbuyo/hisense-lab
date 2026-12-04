@@ -101,6 +101,13 @@ import { resolveAuthSecret } from './secret.js';
 import { createPasswordPolicyProblemDetails } from './problem.js';
 import { readEffectivePasswordPolicy } from './password-policy.js';
 import {
+  GOOGLE_LOGIN_BROWSER_COOKIE,
+  createGoogleLoginNonce,
+  completeGoogleLogin,
+  googleBrowserBindingCookie,
+} from './google-login.js';
+import type { JWTVerifyGetKey } from 'jose';
+import {
   readAdminPasswordPolicyHistory,
   readAdminPasswordPolicyResetPreview,
   resetAdminPasswordPolicy,
@@ -157,6 +164,8 @@ import {
   adminUsersRoute,
   adminVerifyEmailRoute,
   authConfigRoute,
+  googleLoginNonceRoute,
+  googleLoginRoute,
   checkPasswordResetRoute,
   consumerJwksRoute,
   readerStateRoute,
@@ -177,6 +186,8 @@ export interface IdentityRouterOptions {
   // Test seam: an explicitly provided mailer (in-memory in tests) takes
   // precedence over environment resolution.
   readonly authMailer?: AuthMailer;
+  // Deterministic Google signing-key resolver for isolated behavior tests.
+  readonly googleCredentialKeyResolver?: JWTVerifyGetKey;
   // Narrow scheduling-boundary seam for deterministic message-workflow tests.
   readonly administratorMessageScheduler?: (
     payload: string,
@@ -570,6 +581,17 @@ function forwardSessionCookies(c: IdentityContext, cookies: readonly string[]): 
   for (const cookie of cookies) {
     c.header('Set-Cookie', cookie, { append: true });
   }
+}
+
+function cookieValue(headers: Headers, name: string): string | undefined {
+  const cookieHeader = headers.get('cookie');
+  if (cookieHeader === null) return undefined;
+  for (const part of cookieHeader.split(';')) {
+    const separator = part.indexOf('=');
+    if (separator < 0 || part.slice(0, separator).trim() !== name) continue;
+    return part.slice(separator + 1).trim();
+  }
+  return undefined;
 }
 
 // Identity feature router (vertical slice, ADR-0002). Contract-bearing
@@ -1356,10 +1378,80 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
           passwordReset: policy.emailPasswordEnabled,
         },
         passwordPolicy: effectivePasswordPolicy.policy,
+        googleLogin: policy.googleLogin,
       },
       200,
       { 'Cache-Control': 'no-store' },
     );
+  });
+
+  router.openapi(googleLoginNonceRoute, async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const runtime = requestIdentityRuntime(c, override);
+    if (!runtime.authPolicy.googleLogin.enabled) {
+      return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
+    }
+    const rejected = guardCookieMutation(c, runtime, 'no-store');
+    if (rejected !== null) return rejected;
+    try {
+      const outcome = await createGoogleLoginNonce({
+        db: c.env.DB,
+        browserBinding: cookieValue(c.req.raw.headers, GOOGLE_LOGIN_BROWSER_COOKIE),
+      });
+      c.header(
+        'Set-Cookie',
+        googleBrowserBindingCookie(
+          outcome.browserBinding,
+          new URL(c.req.url).protocol === 'https:',
+        ),
+        { append: true },
+      );
+      return c.json(outcome.value, 200, { 'Cache-Control': 'no-store' });
+    } catch {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+    }
+  });
+
+  router.openapi(googleLoginRoute, async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const runtime = requestIdentityRuntime(c, override);
+    const googleLogin = runtime.authPolicy.googleLogin;
+    if (!googleLogin.enabled) {
+      return problem(c, 404, 'not-found', 'Not Found', undefined, 'no-store');
+    }
+    const rejected = guardCookieMutation(c, runtime, 'no-store');
+    if (rejected !== null) return rejected;
+    const result = await completeGoogleLogin({
+      db: c.env.DB,
+      credential: c.req.valid('json').credential,
+      browserBinding: cookieValue(c.req.raw.headers, GOOGLE_LOGIN_BROWSER_COOKIE),
+      clientId: googleLogin.clientId,
+      ...(options.googleCredentialKeyResolver === undefined
+        ? {}
+        : { keyResolver: options.googleCredentialKeyResolver }),
+      headers: c.req.raw.headers,
+      issueReaderSession: (subject, headers) =>
+        runtime.authentication().api.issueGoogleReaderSession({
+          body: { subject },
+          headers,
+          asResponse: true,
+        }),
+    });
+    if (result.kind === 'invalid-credential') {
+      return problem(c, 401, 'invalid-credentials', 'Unauthenticated', undefined, 'no-store');
+    }
+    if (result.kind === 'internal-error') {
+      return problem(c, 500, 'internal-error', 'Internal Server Error', undefined, 'no-store');
+    }
+    forwardSessionCookies(c, result.cookies);
+    c.header(
+      'Set-Cookie',
+      `${GOOGLE_LOGIN_BROWSER_COOKIE}=; HttpOnly; SameSite=Lax; Path=/v1/auth/google; Max-Age=0${
+        new URL(c.req.url).protocol === 'https:' ? '; Secure' : ''
+      }`,
+      { append: true },
+    );
+    return c.json(result.value, 200, { 'Cache-Control': 'no-store' });
   });
 
   router.openapi(adminEffectivePasswordPolicyRoute, async (c) => {

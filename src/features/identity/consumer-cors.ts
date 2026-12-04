@@ -75,6 +75,8 @@ export const CONSUMER_CORS_PATHS = [
   '/account-photo/*',
   '/auth/register',
   '/auth/login',
+  '/auth/google/nonce',
+  '/auth/google/login',
   '/auth/verify-email',
   '/auth/request-verification',
   '/auth/request-password-reset',
