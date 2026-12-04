@@ -42,6 +42,7 @@ export {
   AdminReaderEmailChangeRequestSchema,
   AdminReaderEmailChangeSchema,
   AdminReaderDeletionRequestSchema,
+  AdminReaderDeletionInboxSchema,
   AdminReaderDeletionRequestTransitionSchema,
   AdminReaderDeletionRequestCreateSchema,
   AdminReaderDeletionRequestParamsSchema,

@@ -44,6 +44,7 @@ import {
   AdminReaderDeletionRequestTransitionSchema,
   AdminReaderDeletionRequestCreateSchema,
   AdminReaderDeletionRequestStatusSchema,
+  AdminReaderDeletionInboxSchema,
   AdminReaderSocialIdentityParamsSchema,
   AdminReaderSocialIdentityUnlinkSchema,
   AdminReaderSessionsQuerySchema,
@@ -77,6 +78,7 @@ import {
   type AdminReaderDetail,
   type AdminReaderEmailChange,
   type AdminReaderDeletionRequest,
+  type AdminReaderDeletionInbox,
   type AdminReaderDeletionRequestTransition,
   type AdminReaderSocialIdentityUnlink,
   type AdminReaderSessions,
@@ -580,6 +582,26 @@ export async function adminReaderActivity(
       undefined,
       signal,
     ),
+  );
+  if (!parsed.success) throw new ApiError(502);
+  return parsed.data;
+}
+
+export async function adminReaderDeletionInbox(
+  input: {
+    readonly state?: 'pending_review' | 'approved';
+    readonly limit?: number;
+    readonly offset?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<AdminReaderDeletionInbox> {
+  const query = new URLSearchParams({
+    state: input.state ?? 'pending_review',
+    limit: String(input.limit ?? 10),
+    offset: String(input.offset ?? 0),
+  });
+  const parsed = AdminReaderDeletionInboxSchema.safeParse(
+    await request(`/v1/admin/deletion-requests?${query.toString()}`, undefined, signal),
   );
   if (!parsed.success) throw new ApiError(502);
   return parsed.data;

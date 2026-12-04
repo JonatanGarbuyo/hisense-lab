@@ -161,6 +161,7 @@ export type AdminReaderEmailChange = components['schemas']['AdminReaderEmailChan
 export type AdminReaderEmailChangeCancel = components['schemas']['AdminReaderEmailChangeCancel'];
 export type AdminReaderEmailChangeMessage = components['schemas']['AdminReaderEmailChangeMessage'];
 export type AdminReaderDeletionRequest = components['schemas']['AdminReaderDeletionRequest'];
+export type AdminReaderDeletionInbox = components['schemas']['AdminReaderDeletionInbox'];
 export type AdminReaderDeletionRequestTransition = components['schemas']['AdminReaderDeletionRequestTransition'];
 export type AdminReaderAccessRequest = components['schemas']['AdminReaderAccessRequest'];
 export type AdminReaderAccessResult = components['schemas']['AdminReaderAccessResult'];
@@ -270,6 +271,7 @@ export declare const AdminReaderDetailSchema: ZodType<AdminReaderDetail>;
 export declare const AdminReaderEmailVerificationSchema: ZodType<AdminReaderEmailVerification>;
 export declare const AdminReaderEmailChangeSchema: ZodType<AdminReaderEmailChange>;
 export declare const AdminReaderDeletionRequestSchema: ZodType<AdminReaderDeletionRequest>;
+export declare const AdminReaderDeletionInboxSchema: ZodType<AdminReaderDeletionInbox>;
 export declare const AdminReaderDeletionRequestTransitionSchema: ZodType<AdminReaderDeletionRequestTransition>;
 export declare const AdminReaderDeletionRequestCreateSchema: ZodType<components['schemas']['AdminReaderDeletionRequestCreate']>;
 export declare const AdminReaderDeletionRequestStatusSchema: ZodType<components['schemas']['AdminReaderDeletionRequestStatus']>;

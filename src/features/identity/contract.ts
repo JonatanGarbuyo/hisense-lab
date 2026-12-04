@@ -1166,6 +1166,36 @@ export const AdminReaderDeletionRequestParamsSchema = z
   .strict()
   .openapi('AdminReaderDeletionRequestParams');
 
+export const AdminReaderDeletionInboxQuerySchema = z
+  .object({
+    state: z.enum(['pending_review', 'approved']).default('pending_review'),
+    limit: z.coerce.number().int().min(1).max(100).default(10),
+    offset: z.coerce.number().int().min(0).default(0),
+  })
+  .strict()
+  .openapi('AdminReaderDeletionInboxQuery');
+
+export const AdminReaderDeletionInboxSchema = z
+  .object({
+    items: z.array(
+      z
+        .object({
+          requestId: z.string().min(1).max(128),
+          userId: z.string().min(1).max(128),
+          email: z.email(),
+          state: z.enum(['pending_review', 'approved']),
+          createdAt: z.iso.datetime(),
+        })
+        .strict(),
+    ),
+    total: z.number().int().min(0),
+    pendingCount: z.number().int().min(0),
+    limit: z.number().int().min(1).max(100),
+    offset: z.number().int().min(0),
+  })
+  .strict()
+  .openapi('AdminReaderDeletionInbox');
+
 const AdminReaderDeletionNoteSchema = z.string().trim().min(1).max(2_000);
 
 export const AdminReaderDeletionRequestStatusSchema = z

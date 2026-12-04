@@ -1,5 +1,5 @@
 import { useState, type PropsWithChildren } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CustomRoutes,
   HasDashboardContextProvider,
@@ -16,7 +16,7 @@ import { Admin } from './kit/components/admin/admin.js';
 import { Button } from './kit/components/ui/button.js';
 import { authProvider } from './auth-provider.js';
 import { AdminMeSchema } from './generated/contracts.js';
-import { ApiError } from './api.js';
+import { adminReaderDeletionInbox, ApiError } from './api.js';
 import { Layout } from './kit/components/admin/layout.js';
 import { i18nProvider } from './i18n.js';
 import { LoginPage } from './login-page.js';
@@ -29,6 +29,7 @@ import { AdministratorsShow } from './administrators-show.js';
 import { AuditList } from './audit-list.js';
 import { AcceptAdministratorInvitation } from './administrator-invitations.js';
 import { PasswordPolicySettings } from './password-policy-settings.js';
+import { DeletionRequestInbox } from './deletion-request-inbox.js';
 
 const store = memoryStore();
 
@@ -64,6 +65,14 @@ function SignOutButton() {
 
 function IdentityLanding() {
   const { data, isPending, error } = useGetIdentity();
+  const deletionInbox = useQuery({
+    queryKey: ['admin-reader-deletion-inbox', 'pending_review', 0],
+    queryFn: ({ signal }) =>
+      adminReaderDeletionInbox({ state: 'pending_review', limit: 10 }, signal),
+    retry: false,
+    staleTime: 0,
+    refetchOnMount: 'always',
+  });
   const identity = AdminMeSchema.safeParse(data);
   if (isPending) return <Loading />;
   if (error || !identity.success) return <AuthFailure error={error} />;
@@ -81,6 +90,24 @@ function IdentityLanding() {
         <dd>{identity.data.emailVerified ? 'Correo verificado' : 'Correo sin verificar'}</dd>
       </dl>
       <SignOutButton />
+      <div className="mt-4 rounded-md border p-4">
+        <h2 className="font-semibold">Solicitudes de eliminación pendientes</h2>
+        {deletionInbox.isPending ? <p role="status">Cargando solicitudes…</p> : null}
+        {deletionInbox.error !== null ? (
+          <p role="alert">No pudimos cargar el contador de solicitudes.</p>
+        ) : null}
+        {deletionInbox.data !== undefined ? (
+          <p>
+            <strong>{deletionInbox.data.pendingCount}</strong>{' '}
+            {deletionInbox.data.pendingCount === 1
+              ? 'solicitud pendiente'
+              : 'solicitudes pendientes'}
+          </p>
+        ) : null}
+        <Link className="underline" to="/users/deletion-requests">
+          Abrir bandeja de solicitudes
+        </Link>
+      </div>
     </section>
   );
 }
@@ -226,6 +253,14 @@ export function App() {
               <ResourceContextProvider value="users">
                 <UsersShow />
               </ResourceContextProvider>
+            </ProtectedView>
+          }
+        />
+        <Route
+          path="/users/deletion-requests"
+          element={
+            <ProtectedView>
+              <DeletionRequestInbox />
             </ProtectedView>
           }
         />

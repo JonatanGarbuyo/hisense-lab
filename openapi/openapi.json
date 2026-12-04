@@ -3118,6 +3118,77 @@
         },
         "additionalProperties": false
       },
+      "AdminReaderDeletionInbox": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "requestId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "userId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "email": {
+                  "type": "string",
+                  "format": "email"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "pending_review",
+                    "approved"
+                  ]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "requestId",
+                "userId",
+                "email",
+                "state",
+                "createdAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pendingCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "pendingCount",
+          "limit",
+          "offset"
+        ],
+        "additionalProperties": false
+      },
       "AdminReaderDeletionRequestTransition": {
         "type": "object",
         "properties": {
@@ -8108,6 +8179,77 @@
           },
           "500": {
             "description": "The command could not be audited or completed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/deletion-requests": {
+      "get": {
+        "operationId": "listAdminReaderDeletionRequests",
+        "summary": "List Reader deletion requests for administration",
+        "description": "Lists current pending-review or approved Reader deletion requests, ordered oldest first. Returns a count of all pending-review requests and never includes private notes.",
+        "tags": [
+          "admin"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending_review",
+                "approved"
+              ],
+              "default": "pending_review"
+            },
+            "required": false,
+            "name": "state",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 10
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "default": 0
+            },
+            "required": false,
+            "name": "offset",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of current Reader deletion requests and the pending-review count.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminReaderDeletionInbox"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Authorization or lookup failure as RFC 9457 Problem Details.",
             "content": {
               "application/problem+json": {
                 "schema": {

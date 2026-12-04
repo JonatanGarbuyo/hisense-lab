@@ -1134,6 +1134,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/deletion-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Reader deletion requests for administration
+         * @description Lists current pending-review or approved Reader deletion requests, ordered oldest first. Returns a count of all pending-review requests and never includes private notes.
+         */
+        get: operations["listAdminReaderDeletionRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/users/{userId}/deletion-requests/{requestId}/status": {
         parameters: {
             query?: never;
@@ -2112,6 +2132,22 @@ export interface components {
         };
         AdminReaderDeletionRequestCreate: {
             note?: string;
+        };
+        AdminReaderDeletionInbox: {
+            items: {
+                requestId: string;
+                userId: string;
+                /** Format: email */
+                email: string;
+                /** @enum {string} */
+                state: "pending_review" | "approved";
+                /** Format: date-time */
+                createdAt: string;
+            }[];
+            total: number;
+            pendingCount: number;
+            limit: number;
+            offset: number;
         };
         AdminReaderDeletionRequestTransition: {
             requestId: string;
@@ -5712,6 +5748,39 @@ export interface operations {
             };
             /** @description The command could not be audited or completed. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["IdentityProblemDetails"];
+                };
+            };
+        };
+    };
+    listAdminReaderDeletionRequests: {
+        parameters: {
+            query?: {
+                state?: "pending_review" | "approved";
+                limit?: number;
+                offset?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of current Reader deletion requests and the pending-review count. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminReaderDeletionInbox"];
+                };
+            };
+            /** @description Authorization or lookup failure as RFC 9457 Problem Details. */
+            default: {
                 headers: {
                     [name: string]: unknown;
                 };

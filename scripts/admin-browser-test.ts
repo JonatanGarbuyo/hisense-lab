@@ -1991,6 +1991,68 @@ export async function runAdminBrowserTest(): Promise<void> {
       assert(response.status === 201, 'list fixture created through public HTTP');
       await response.arrayBuffer();
     }
+    const inboxCreatedAt = Date.now();
+    await sql(
+      `INSERT INTO reader_deletion_request
+       (id, user_id, state, revision, previous_access_state, request_note, decision_note,
+        created_by, updated_by, created_at, updated_at)
+       SELECT 'admin-inbox-pending-fixture', id, 'pending_review', 1, 'active',
+         'private inbox request note', NULL, 'browser-fixture-admin', 'browser-fixture-admin',
+         ${String(inboxCreatedAt - 2000)}, ${String(inboxCreatedAt - 2000)}
+       FROM user WHERE email = 'qa-list-00@example.com';
+       INSERT INTO reader_deletion_request
+       (id, user_id, state, revision, previous_access_state, request_note, decision_note,
+        created_by, updated_by, created_at, updated_at)
+       SELECT 'admin-inbox-approved-fixture', id, 'approved', 2, 'active',
+         'private approved request note', 'private approved decision note',
+         'browser-fixture-admin', 'browser-fixture-admin', ${String(inboxCreatedAt - 1000)},
+         ${String(inboxCreatedAt - 1000)}
+       FROM user WHERE email = 'qa-list-01@example.com'`,
+    );
+    phase = 'deletion inbox home counter and current-state views';
+    const inboxPendingResponse = await http('/v1/admin/deletion-requests?state=pending_review', {
+      headers: { cookie: cookieHeader },
+    });
+    const inboxPendingPayload = (await inboxPendingResponse.json()) as {
+      items: { userId: string; email: string }[];
+      total: number;
+      pendingCount: number;
+    };
+    assert(
+      inboxPendingResponse.status === 200 &&
+        inboxPendingPayload.pendingCount === 1 &&
+        inboxPendingPayload.total === 1 &&
+        inboxPendingPayload.items[0]?.email === 'qa-list-00@example.com',
+      'Admin deletion inbox projects pending state from isolated local D1 fixture',
+    );
+    await page.goto(`${base}/admin/`);
+    await page.getByText('1 solicitud pendiente', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Abrir bandeja de solicitudes', exact: true }).click();
+    await page.getByText('qa-list-00@example.com', { exact: true }).waitFor();
+    await page.getByText('Pendiente de revisión', { exact: true }).waitFor();
+    assert(
+      !(await page.locator('body').innerText()).includes('private inbox request note'),
+      'private request notes are absent from the inbox UI',
+    );
+    await page.getByRole('link', { name: 'Revisar solicitud', exact: true }).click();
+    await page.getByRole('heading', { name: 'Detalle de usuario', exact: true }).waitFor();
+    await sql(
+      `UPDATE reader_deletion_request
+       SET state = 'approved', revision = 2, decision_note = 'private decision fixture'
+       WHERE id = 'admin-inbox-pending-fixture'`,
+    );
+    await page
+      .getByRole('link', { name: 'Volver a solicitudes de eliminación', exact: true })
+      .click();
+    await page.getByText('0 solicitudes pendientes de revisión', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Aprobadas', exact: true }).click();
+    await page.getByText('qa-list-01@example.com', { exact: true }).waitFor();
+    await page.getByText('qa-list-00@example.com', { exact: true }).waitFor();
+    await page.getByText('Aprobada · cuenta no eliminada', { exact: true }).first().waitFor();
+    assert(
+      !(await page.locator('body').innerText()).includes('private approved decision note'),
+      'approved decision notes are absent from the separate inbox view',
+    );
     const usersListResponse = page.waitForResponse(
       (response) =>
         response.request().method() === 'GET' &&
