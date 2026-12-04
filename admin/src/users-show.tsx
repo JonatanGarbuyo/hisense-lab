@@ -2,7 +2,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useGetOne } from 'ra-core';
 import type { ReactNode } from 'react';
-import { Link, Navigate, useLocation, useParams } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import type {
   AccountDetails,
   AdminReaderActivity,
@@ -49,18 +49,41 @@ function listSearch(state: unknown): string {
   return typeof value === 'string' && value.startsWith('?') && value.length <= 2048 ? value : '';
 }
 
-function BackToUsers({
-  search,
-  fromDeletionInbox,
-}: {
-  search: string;
-  fromDeletionInbox: boolean;
-}) {
+function BackToUsers({ to, fromDeletionInbox }: { to: string; fromDeletionInbox: boolean }) {
   return (
-    <Link to={fromDeletionInbox ? '/users/deletion-requests' : { pathname: '/users', search }}>
+    <Link to={to}>
       {fromDeletionInbox ? 'Volver a solicitudes de eliminación' : 'Volver a la lista'}
     </Link>
   );
+}
+
+function readerListPath(search: string): string {
+  return `/users${search}`;
+}
+
+function deletionInboxPath(search: string): string | null {
+  const raw = new URLSearchParams(search).get('returnTo');
+  if (raw === null) return null;
+  const destination = new URL(raw, 'https://admin.invalid');
+  if (destination.origin !== 'https://admin.invalid') return null;
+  if (destination.pathname !== '/users/deletion-requests') return null;
+
+  const filters = destination.searchParams;
+  const state = filters.get('state') === 'approved' ? 'approved' : 'pending_review';
+  const rawOffset = Number(filters.get('offset') ?? 0);
+  const offset = Number.isSafeInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+  return `/users/deletion-requests?${new URLSearchParams({ state, offset: String(offset) })}`;
+}
+
+type UserDetailTab = 'summary' | 'access' | 'sessions' | 'lifecycle' | 'activity';
+const userDetailTabs: UserDetailTab[] = ['summary', 'access', 'sessions', 'lifecycle', 'activity'];
+
+function isUserDetailTab(value: string): value is UserDetailTab {
+  return userDetailTabs.some((tab) => tab === value);
+}
+
+function userDetailTab(value: string | null): UserDetailTab {
+  return value !== null && isUserDetailTab(value) ? value : 'summary';
 }
 
 function SummaryRow({
@@ -126,10 +149,6 @@ function UserSummary({
       <Card>
         <CardHeader>
           <CardTitle>Estado de la cuenta</CardTitle>
-          <CardDescription>
-            La verificación del correo, el estado de cuenta y el acceso efectivo son datos
-            distintos.
-          </CardDescription>
         </CardHeader>
         <CardContent>
           <dl className="divide-y">
@@ -692,16 +711,27 @@ function LifecycleAccessActions({
 export function UsersShow() {
   const { id } = useParams();
   const location = useLocation();
+  const navigate = useNavigate();
   const search = listSearch(location.state);
   const locationState: unknown = location.state;
-  const fromDeletionInbox =
+  const fromPreviousDeletionInboxState =
     locationState !== null &&
     typeof locationState === 'object' &&
     Reflect.get(locationState, 'fromDeletionInbox') === true;
+  const inboxReturnPath = deletionInboxPath(location.search);
+  const fromDeletionInbox = inboxReturnPath !== null || fromPreviousDeletionInboxState;
+  const backPath =
+    inboxReturnPath ?? (fromDeletionInbox ? '/users/deletion-requests' : readerListPath(search));
+  const detailSearch = new URLSearchParams(location.search);
+  const selectedTab = userDetailTab(detailSearch.get('tab'));
+  const focusDeletionRequest =
+    selectedTab === 'lifecycle' && detailSearch.get('focus') === 'deletion-request';
   const navigationState =
     search.length > 0 || fromDeletionInbox ? { fromList: search, fromDeletionInbox } : undefined;
   const validId = id !== undefined && id.length > 0 && id.length <= 128;
-  const [activeTab, setActiveTab] = useState('summary');
+  const [activeTab, setActiveTab] = useState<UserDetailTab>(selectedTab);
+  const deletionRequestFocus = useRef<HTMLDivElement>(null);
+  const appliedFocusLocation = useRef<string | null>(null);
   const [emailChangeTerminalState, setEmailChangeTerminalState] = useState<string | null>(null);
   const [socialIdentityStatus, setSocialIdentityStatus] = useState<string | null>(null);
   const [readerAccessStatus, setReaderAccessStatus] = useState<{
@@ -724,6 +754,31 @@ export function UsersShow() {
     retry: false,
     staleTime: 0,
   });
+  useEffect(() => {
+    setActiveTab(selectedTab);
+  }, [selectedTab]);
+  useEffect(() => {
+    const focusLocation = `${location.pathname}${location.search}`;
+    if (
+      focusDeletionRequest &&
+      activeTab === 'lifecycle' &&
+      appliedFocusLocation.current !== focusLocation &&
+      !query.isPending &&
+      !query.isFetching &&
+      query.data !== undefined
+    ) {
+      deletionRequestFocus.current?.focus();
+      appliedFocusLocation.current = focusLocation;
+    }
+  }, [
+    activeTab,
+    focusDeletionRequest,
+    location.pathname,
+    location.search,
+    query.data,
+    query.isFetching,
+    query.isPending,
+  ]);
 
   if (!validId) {
     return (
@@ -732,7 +787,7 @@ export function UsersShow() {
           <h2>Solicitud inválida</h2>
           <p>Revisa el identificador del usuario.</p>
         </div>
-        <BackToUsers search={search} fromDeletionInbox={fromDeletionInbox} />
+        <BackToUsers to={backPath} fromDeletionInbox={fromDeletionInbox} />
       </DetailState>
     );
   }
@@ -756,7 +811,7 @@ export function UsersShow() {
             <h2>Acceso denegado</h2>
             <p>Tu cuenta no tiene permiso para ver este usuario.</p>
           </div>
-          <BackToUsers search={search} fromDeletionInbox={fromDeletionInbox} />
+          <BackToUsers to={backPath} fromDeletionInbox={fromDeletionInbox} />
         </DetailState>
       );
     }
@@ -767,7 +822,7 @@ export function UsersShow() {
             <h2>Usuario no encontrado</h2>
             <p>No existe ningún usuario con este identificador.</p>
           </div>
-          <BackToUsers search={search} fromDeletionInbox={fromDeletionInbox} />
+          <BackToUsers to={backPath} fromDeletionInbox={fromDeletionInbox} />
         </DetailState>
       );
     }
@@ -784,7 +839,7 @@ export function UsersShow() {
             Reintentar
           </Button>
         </div>
-        <BackToUsers search={search} fromDeletionInbox={fromDeletionInbox} />
+        <BackToUsers to={backPath} fromDeletionInbox={fromDeletionInbox} />
       </DetailState>
     );
   }
@@ -811,8 +866,18 @@ export function UsersShow() {
           key={id}
           value={activeTab}
           onValueChange={(value) => {
-            if (typeof value === 'string') {
-              setActiveTab(value);
+            if (typeof value === 'string' && isUserDetailTab(value)) {
+              const tab = value;
+              setActiveTab(tab);
+              if (fromDeletionInbox) {
+                const nextSearch = new URLSearchParams(location.search);
+                nextSearch.set('tab', tab);
+                if (tab !== 'lifecycle') nextSearch.delete('focus');
+                void navigate(
+                  { pathname: location.pathname, search: `?${nextSearch.toString()}` },
+                  { replace: true },
+                );
+              }
             }
           }}
           className="min-w-0 max-w-full overflow-hidden"
@@ -900,18 +965,26 @@ export function UsersShow() {
                 );
               }}
             />
-            <DeletionRequestActions
-              key={`deletion-${query.data.id}`}
-              record={query.data}
-              refresh={() => query.refetch()}
-            />
+            <div
+              id="deletion-request-focus"
+              ref={deletionRequestFocus}
+              tabIndex={-1}
+              role="group"
+              aria-label="Solicitud de eliminación"
+            >
+              <DeletionRequestActions
+                key={`deletion-${query.data.id}`}
+                record={query.data}
+                refresh={() => query.refetch()}
+              />
+            </div>
           </TabsContent>
           <TabsContent value="activity" className="pt-4">
             <Activity userId={id} />
           </TabsContent>
         </Tabs>
         <p>
-          <BackToUsers search={search} fromDeletionInbox={fromDeletionInbox} />
+          <BackToUsers to={backPath} fromDeletionInbox={fromDeletionInbox} />
         </p>
       </div>
     </Show>

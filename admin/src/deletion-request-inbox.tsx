@@ -1,14 +1,32 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { adminReaderDeletionInbox, ApiError } from './api.js';
 import { Button, buttonVariants } from './kit/components/ui/button.js';
 
 const pageSize = 10;
+type InboxState = 'pending_review' | 'approved';
+
+function reviewPath(userId: string, state: InboxState, offset: number): string {
+  const returnTo = `/users/deletion-requests?${new URLSearchParams({
+    state,
+    offset: String(offset),
+  }).toString()}`;
+  const search = new URLSearchParams({
+    tab: 'lifecycle',
+    focus: 'deletion-request',
+    returnTo,
+  });
+  return `/users/${encodeURIComponent(userId)}?${search.toString()}`;
+}
 
 export function DeletionRequestInbox() {
-  const [state, setState] = useState<'pending_review' | 'approved'>('pending_review');
-  const [offset, setOffset] = useState(0);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const state = searchParams.get('state') === 'approved' ? 'approved' : 'pending_review';
+  const parsedOffset = Number(searchParams.get('offset') ?? 0);
+  const offset = Number.isSafeInteger(parsedOffset) && parsedOffset >= 0 ? parsedOffset : 0;
+  const setFilters = (nextState: typeof state, nextOffset: number) => {
+    setSearchParams({ state: nextState, offset: String(nextOffset) }, { replace: true });
+  };
   const query = useQuery({
     queryKey: ['admin-reader-deletion-inbox', state, offset],
     queryFn: ({ signal }) => adminReaderDeletionInbox({ state, limit: pageSize, offset }, signal),
@@ -25,18 +43,18 @@ export function DeletionRequestInbox() {
       <div className="flex flex-wrap gap-2" aria-label="Estado de solicitudes">
         <Button
           variant={state === 'pending_review' ? 'default' : 'outline'}
+          aria-pressed={state === 'pending_review'}
           onClick={() => {
-            setState('pending_review');
-            setOffset(0);
+            setFilters('pending_review', 0);
           }}
         >
           Pendientes
         </Button>
         <Button
           variant={state === 'approved' ? 'default' : 'outline'}
+          aria-pressed={state === 'approved'}
           onClick={() => {
-            setState('approved');
-            setOffset(0);
+            setFilters('approved', 0);
           }}
         >
           Aprobadas
@@ -95,7 +113,7 @@ export function DeletionRequestInbox() {
                   </div>
                   <Link
                     className={buttonVariants({ variant: 'outline' })}
-                    to={`/users/${encodeURIComponent(item.userId)}`}
+                    to={reviewPath(item.userId, state, offset)}
                     state={{ fromDeletionInbox: true }}
                   >
                     Revisar solicitud
@@ -109,7 +127,7 @@ export function DeletionRequestInbox() {
               variant="outline"
               disabled={offset === 0}
               onClick={() => {
-                setOffset(Math.max(0, offset - pageSize));
+                setFilters(state, Math.max(0, offset - pageSize));
               }}
             >
               Anteriores
@@ -122,7 +140,7 @@ export function DeletionRequestInbox() {
               variant="outline"
               disabled={offset + pageSize >= query.data.total}
               onClick={() => {
-                setOffset(offset + pageSize);
+                setFilters(state, offset + pageSize);
               }}
             >
               Siguientes
