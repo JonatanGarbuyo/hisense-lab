@@ -256,7 +256,7 @@ async function administratorInvitationAcceptance(
   );
 
   setPhase('invitation fixtures and management route');
-  await page.goto(`${base}/admin/administrators`);
+  await page.goto(`${base}/admin/administrators/invitations`);
   await page.getByRole('heading', { name: 'Invitaciones de Administrator', exact: true }).waitFor();
   setPhase('invitation create retry');
   await page.getByLabel('Correo electrónico', { exact: true }).fill('NORMALIZED@example.test');
@@ -1001,6 +1001,16 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByText('Correo verificado', { exact: true }).waitFor();
     phase = 'password policy cached refetch failure and retry';
     let passwordPolicyReads = 0;
+    let passwordPolicyHistoryReads = 0;
+    const historyReadCount = () => passwordPolicyHistoryReads;
+    page.on('request', (request) => {
+      if (
+        request.method() === 'GET' &&
+        new URL(request.url()).pathname === '/v1/admin/settings/password-policy/history'
+      ) {
+        passwordPolicyHistoryReads += 1;
+      }
+    });
     let releasePolicyFailure!: () => void;
     let markPolicyFailureStarted!: () => void;
     const policyFailureGate = new Promise<void>((resolve) => {
@@ -1029,13 +1039,21 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.waitForURL('**/admin/settings/password-policy');
     await page.getByText('Reglas vigentes', { exact: true }).waitFor();
     await page.getByText('Origen: Configuración del despliegue', { exact: true }).waitFor();
+    assert(
+      (await page.getByRole('button', { name: 'Editar política', exact: true }).count()) === 1 &&
+        (await page.getByRole('button', { name: 'Ver historial', exact: true }).count()) === 1 &&
+        (await page.getByRole('spinbutton').count()) === 0 &&
+        (await page.getByRole('heading', { name: 'Historial', exact: true }).count()) === 0,
+      'password policy initially shows read-only values and explicit edit/history actions only',
+    );
+    assert(historyReadCount() === 0, 'opening password policy does not query history');
     await page.getByRole('link', { name: 'Inicio', exact: true }).click();
     await visible(page, 'Sesión de administración');
     await page.getByRole('link', { name: 'Política de contraseñas', exact: true }).click();
     await policyFailureStarted;
     const cachedRulesWereVisibleDuringRefetch =
       (await page.getByText('Reglas vigentes', { exact: true }).count()) === 1 &&
-      (await page.getByText('Longitud mínima', { exact: true }).count()) === 2;
+      (await page.getByText('Longitud mínima', { exact: true }).count()) === 1;
     releasePolicyFailure();
     assert(cachedRulesWereVisibleDuringRefetch, 'cached policy remains available during refetch');
     await page.getByText('No pudimos consultar la política', { exact: true }).waitFor();
@@ -1070,6 +1088,8 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.setViewportSize({ width: 1280, height: 800 });
     phase = 'password policy edit and revision conflict';
+    await page.getByRole('button', { name: 'Editar política', exact: true }).click();
+    await page.getByRole('spinbutton', { name: 'Longitud mínima', exact: true }).waitFor();
     let policySaveAttempts = 0;
     const saveAttemptCount = () => policySaveAttempts;
     page.on('request', (request) => {
@@ -1090,9 +1110,29 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByRole('button', { name: 'Guardar cambios', exact: true }).click();
     await page.getByText('Cambios guardados.', { exact: true }).waitFor();
     await page.getByText('Origen: Política guardada en D1', { exact: true }).waitFor();
+    assert(
+      historyReadCount() === 0,
+      `saving policy outside History does not query history (${String(historyReadCount())} requests)`,
+    );
+    assert(
+      (await page.getByText('Reglas anteriores', { exact: true }).count()) === 0,
+      'saving the policy does not open history implicitly',
+    );
+    const firstHistoryResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/v1/admin/settings/password-policy/history' &&
+        response.request().method() === 'GET',
+    );
+    await page.getByRole('button', { name: 'Ver historial', exact: true }).click();
+    await firstHistoryResponse;
+    await page.getByRole('heading', { name: 'Reglas anteriores', exact: true }).first().waitFor();
+    await page.getByRole('heading', { name: 'Reglas nuevas', exact: true }).first().waitFor();
     await page.getByText('QA Administrator', { exact: true }).waitFor();
-    await page.getByText('Reglas anteriores', { exact: true }).waitFor();
-    await page.getByText('Reglas nuevas', { exact: true }).waitFor();
+    const firstHistoryArticleCount = await page.locator('article').count();
+    assert(
+      historyReadCount() === 1 && firstHistoryArticleCount > 0,
+      'opening History makes one real history query and renders its response',
+    );
 
     const administratorCookies = await context.cookies(`${base}/v1/admin/me`);
     const administratorCookie = administratorCookies
@@ -1149,6 +1189,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       'a fresh read sees the competing policy',
     );
 
+    await page.getByRole('button', { name: 'Editar política', exact: true }).click();
     await minimumLength.fill('11');
     await page.getByRole('button', { name: 'Guardar cambios', exact: true }).click();
     await page.getByText('La política cambió mientras la editabas', { exact: true }).waitFor();
@@ -1188,8 +1229,26 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByRole('button', { name: 'Guardar cambios', exact: true }).click();
     await page.getByText('Cambios guardados.', { exact: true }).waitFor();
     assert(saveAttemptCount() === 3, 'the reviewed draft is saved only after explicit submission');
+    assert(
+      historyReadCount() === 1,
+      'a successful save while History is closed does not fetch history',
+    );
+    const refreshedHistoryResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/v1/admin/settings/password-policy/history' &&
+        response.request().method() === 'GET',
+    );
+    await page.getByRole('button', { name: 'Ver historial', exact: true }).click();
+    await refreshedHistoryResponse;
+    await page.getByRole('heading', { name: 'Reglas anteriores', exact: true }).first().waitFor();
+    assert(
+      historyReadCount() === 2 &&
+        (await page.locator('article').count()) > firstHistoryArticleCount,
+      'reopening History after a successful save fetches and renders updated cached history',
+    );
 
     phase = 'password policy reset confirmation and conflict';
+    await page.getByRole('button', { name: 'Editar política', exact: true }).click();
     let policyResetAttempts = 0;
     const resetAttemptCount = () => policyResetAttempts;
     page.on('request', (request) => {
@@ -1269,6 +1328,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       .waitFor();
     await resetDialog.waitFor({ state: 'hidden' });
     assert(resetAttemptCount() === 1, 'a stale reset is attempted once without automatic retry');
+    assert(historyReadCount() === 2, 'a reset conflict outside History does not fetch history');
     await page.getByText('Origen: Política guardada en D1', { exact: true }).waitFor();
 
     await resetTrigger.click();
@@ -1280,6 +1340,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       .waitFor();
     await page.getByText('Origen: Configuración del despliegue', { exact: true }).waitFor();
     assert(resetAttemptCount() === 2, 'reset happens only after an explicit fresh confirmation');
+    assert(historyReadCount() === 2, 'a successful reset outside History does not fetch history');
     const policyAfterReset = await http('/v1/admin/settings/password-policy', {
       headers: { cookie: administratorCookie },
     });
@@ -1295,6 +1356,17 @@ export async function runAdminBrowserTest(): Promise<void> {
         'minLength' in inheritedPolicy.policy &&
         inheritedPolicy.policy.minLength === 8,
       'confirmed reset applies the deployment policy',
+    );
+    const historyAfterResetResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/v1/admin/settings/password-policy/history' &&
+        response.request().method() === 'GET',
+    );
+    await page.getByRole('button', { name: 'Ver historial', exact: true }).click();
+    const historyAfterReset = await historyAfterResetResponse;
+    assert(
+      historyReadCount() === 3 && historyAfterReset.status() === 200,
+      'History performs a successful fresh query when reopened after reset mutations',
     );
 
     await page.goto(`${base}/admin/`);
@@ -1354,8 +1426,106 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByRole('link', { name: 'Administradores', exact: true }).click();
     await visible(page, 'Administradores');
     await page.getByText('1 administrador en total', { exact: true }).waitFor();
-    await visible(page, 'Activos');
-    await page.getByText(admin, { exact: true }).waitFor();
+    const administratorsTable = page.getByRole('table', {
+      name: 'Listado de administradores',
+      exact: true,
+    });
+    await administratorsTable.getByText(admin, { exact: true }).waitFor();
+    const ownAdministratorRow = administratorsTable.getByRole('row').filter({ hasText: admin });
+    await ownAdministratorRow.getByText('Activo', { exact: true }).waitFor();
+    await ownAdministratorRow.getByText('Correo verificado', { exact: true }).waitFor();
+    const administratorSearch = page.getByRole('textbox', {
+      name: 'Buscar por correo electrónico',
+      exact: true,
+    });
+    await administratorSearch.fill('not-this-admin@example.test');
+    await page.getByText('Sin resultados', { exact: true }).waitFor();
+    await administratorSearch.fill(admin);
+    await page.getByText('1 administrador en total', { exact: true }).waitFor();
+    await administratorsTable.getByText(admin, { exact: true }).waitFor();
+    const administratorsWithoutSearch = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === '/v1/admin/administrators' &&
+        url.searchParams.get('email') === null &&
+        response.status() === 200
+      );
+    });
+    await administratorSearch.fill('');
+    await administratorsWithoutSearch;
+    const invitationSubsectionToggle = page.getByRole('button', {
+      name: 'Abrir subsección de Administradores',
+      exact: true,
+    });
+    assert(
+      (await invitationSubsectionToggle.getAttribute('aria-expanded')) === 'false',
+      'Invitations subsection starts collapsed on the administrator list',
+    );
+    assert(
+      (await page
+        .getByRole('heading', { name: 'Invitaciones de Administrator', exact: true })
+        .count()) === 0,
+      'administrator invitations are no longer embedded in the administrator list',
+    );
+    await page.getByRole('link', { name: 'Administradores', exact: true }).first().focus();
+    await page.keyboard.press('Tab');
+    assert(
+      await page.evaluate<boolean>(
+        `document.activeElement?.getAttribute('aria-controls') === 'administrator-invitations-submenu'`,
+      ),
+      'keyboard focus reaches a separate Invitations subsection toggle',
+    );
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    assert(
+      await page.evaluate<boolean>(
+        `document.activeElement?.getAttribute('href') === '/admin/administrators/invitations'`,
+      ),
+      'keyboard tab order reaches the separate Invitations route',
+    );
+    await page.keyboard.press('Enter');
+    await page.waitForURL('**/admin/administrators/invitations');
+    await page
+      .getByRole('heading', { name: 'Invitaciones de Administrator', exact: true })
+      .waitFor();
+    const invitationNavigationState = await page.evaluate<{
+      pathname: string;
+      expanded: string | null;
+      current: string | null;
+      active: string | null;
+    }>(`(() => ({
+      pathname: location.pathname,
+      expanded: document.querySelector('[aria-controls="administrator-invitations-submenu"]')?.getAttribute('aria-expanded') ?? null,
+      current: document.querySelector('#administrator-invitations-submenu [data-slot="sidebar-menu-sub-button"]')?.getAttribute('aria-current') ?? null,
+      active: document.querySelector('#administrator-invitations-submenu [data-slot="sidebar-menu-sub-button"]')?.getAttribute('data-active') ?? null,
+    }))()`);
+    assert(
+      invitationNavigationState.expanded === 'true' &&
+        (invitationNavigationState.current === 'page' || invitationNavigationState.active !== null),
+      `Invitations navigation is marked active on its route (${JSON.stringify(invitationNavigationState)})`,
+    );
+    await page.goto(`${base}/admin/administrators/invitations`);
+    await page
+      .getByRole('heading', { name: 'Invitaciones de Administrator', exact: true })
+      .waitFor();
+    assert(
+      (await page
+        .getByRole('button', { name: 'Cerrar subsección de Administradores', exact: true })
+        .getAttribute('aria-expanded')) === 'true',
+      'direct URL entry opens the Invitations subsection',
+    );
+    await page.reload();
+    await page
+      .getByRole('heading', { name: 'Invitaciones de Administrator', exact: true })
+      .waitFor();
+    await page.getByRole('link', { name: 'Administradores', exact: true }).click();
+    await page.getByRole('table', { name: 'Listado de administradores', exact: true }).waitFor();
+    assert(
+      (await page
+        .getByRole('button', { name: 'Abrir subsección de Administradores', exact: true })
+        .getAttribute('aria-expanded')) === 'false',
+      'returning to the administrator list closes the Invitations subsection',
+    );
     await page.getByRole('link', { name: 'Ver detalle', exact: true }).click();
     await visible(page, 'Detalle de administrador');
     await page
@@ -1395,6 +1565,47 @@ export async function runAdminBrowserTest(): Promise<void> {
       `INSERT INTO administrator_access_state (user_id, state, revision, updated_at)
        VALUES ('qa-verification-noop-admin', 'active', 1, 1700000000000)`,
     );
+    phase = 'administrator rows, search and responsive layout';
+    await page.goto(`${base}/admin/administrators`);
+    await page.getByRole('table', { name: 'Listado de administradores', exact: true }).waitFor();
+    await page.getByText('4 administradores en total', { exact: true }).waitFor();
+    const administratorRows = page
+      .getByRole('table', { name: 'Listado de administradores', exact: true })
+      .getByRole('row');
+    await administratorRows
+      .filter({ hasText: 'qa-disabled-admin@example.com' })
+      .getByText('Deshabilitado', { exact: true })
+      .waitFor();
+    await administratorRows
+      .filter({ hasText: 'qa-no-password-admin@example.com' })
+      .getByText('Deshabilitado', { exact: true })
+      .waitFor();
+    await administratorRows
+      .filter({ hasText: 'qa-verification-noop@example.com' })
+      .getByText('Activo', { exact: true })
+      .waitFor();
+    await page
+      .getByRole('textbox', { name: 'Buscar por correo electrónico', exact: true })
+      .fill('qa-disabled-admin');
+    await page.getByText('1 administrador en total', { exact: true }).waitFor();
+    await administratorRows.filter({ hasText: 'qa-disabled-admin@example.com' }).waitFor();
+    assert(
+      (await administratorRows.filter({ hasText: 'qa-no-password-admin@example.com' }).count()) ===
+        0,
+      'administrator search filters row results',
+    );
+    await page
+      .getByRole('textbox', { name: 'Buscar por correo electrónico', exact: true })
+      .fill('');
+    await page.setViewportSize({ width: 360, height: 740 });
+    const administratorListViewport = await page.evaluate<{ viewport: number; document: number }>(
+      `(() => ({ viewport: window.innerWidth, document: document.documentElement.scrollWidth }))()`,
+    );
+    assert(
+      administratorListViewport.document <= administratorListViewport.viewport,
+      `administrator rows fit a narrow viewport (${JSON.stringify(administratorListViewport)})`,
+    );
+    await page.setViewportSize({ width: 1280, height: 800 });
     const auditOccurredAt = Date.now();
     await sql(
       `INSERT INTO identity_event
@@ -2275,8 +2486,9 @@ export async function runAdminBrowserTest(): Promise<void> {
       'direct navigation and reload open the active Users subsection',
     );
     assert(
-      (await page.locator('[data-slot="sidebar-menu-sub-button"]').getAttribute('aria-current')) ===
-        'page',
+      (await page
+        .locator('#users-deletion-submenu [data-slot="sidebar-menu-sub-button"]')
+        .getAttribute('aria-current')) === 'page',
       'deletion inbox navigation remains selected on its route',
     );
     await page.goto(`${base}/admin/users/deletion-requests`);
@@ -4790,7 +5002,10 @@ export async function runAdminBrowserTest(): Promise<void> {
         summary.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[fixture]').slice(0, 1800),
       );
     }
-    throw new Error(`Administration browser acceptance failed during ${phase}`, { cause });
+    throw new Error(
+      `Administration browser acceptance failed during ${phase}: ${cause instanceof Error ? cause.message.slice(0, 300) : 'unknown failure'}`,
+      { cause },
+    );
   } finally {
     try {
       await browser?.close();

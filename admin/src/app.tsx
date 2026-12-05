@@ -26,6 +26,7 @@ import { UsersShow } from './users-show.js';
 import { UsersEdit } from './users-edit.js';
 import { AdministratorsList } from './administrators-list.js';
 import { AdministratorsShow } from './administrators-show.js';
+import { AdministratorInvitations } from './administrator-invitations.js';
 import { AuditList } from './audit-list.js';
 import { AcceptAdministratorInvitation } from './administrator-invitations.js';
 import { PasswordPolicySettings } from './password-policy-settings.js';
@@ -245,6 +246,14 @@ export function App() {
           element={
             <ProtectedView>
               <PasswordPolicySettings />
+            </ProtectedView>
+          }
+        />
+        <Route
+          path="/administrators/invitations"
+          element={
+            <ProtectedView>
+              <AdministratorInvitations />
             </ProtectedView>
           }
         />
