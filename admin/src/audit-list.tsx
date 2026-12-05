@@ -8,6 +8,14 @@ import type { AdminAuditEvent, AdminAuditEventsQuery } from './generated/contrac
 import { adminAdministratorDetail, adminAuditEvents, ApiError } from './api.js';
 import { Button } from './kit/components/ui/button.js';
 import { Input } from './kit/components/ui/input.js';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from './kit/components/ui/table.js';
 
 const PAGE_SIZE = 25;
 
@@ -257,67 +265,105 @@ export function AuditList() {
       ) : null}
       {events.length > 0 ? (
         <div className="space-y-4">
-          <ol className="space-y-3" aria-label="Eventos de auditoría">
-            {events.map((event) => (
-              <li key={event.id} className="rounded-md border p-4">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h2 className="font-semibold">
-                    {event.type}{' '}
-                    <span className="text-sm text-muted-foreground">v{String(event.version)}</span>
-                  </h2>
-                  <time className="text-sm text-muted-foreground" dateTime={event.occurredAt}>
-                    {new Intl.DateTimeFormat('es', {
-                      dateStyle: 'medium',
-                      timeStyle: 'short',
-                    }).format(new Date(event.occurredAt))}
-                  </time>
-                </div>
-                <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
-                  <div>
-                    <dt className="text-muted-foreground">Actor</dt>
-                    <dd className="break-all">
-                      {event.actor.realm === 'anonymous' ? (
-                        <span>
-                          Sistema público{' '}
-                          <span className="text-muted-foreground">(sin identificador)</span>
-                        </span>
-                      ) : (
-                        actorLabel(event.actor)
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">Sujeto</dt>
-                    <dd className="break-all">{subjectLabel(event.subject)}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">Resultado</dt>
-                    <dd>{event.result === 'success' ? 'Éxito' : 'Fallo'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">Request ID</dt>
-                    <dd className="break-all">{event.requestId}</dd>
-                  </div>
-                  {event.problemCode !== null ? (
-                    <div>
-                      <dt className="text-muted-foreground">Código de problema</dt>
-                      <dd>{event.problemCode}</dd>
-                    </div>
-                  ) : null}
-                  {event.metadata !== null ? (
-                    <div>
-                      <dt className="text-muted-foreground">Metadata segura</dt>
-                      <dd className="break-all">
-                        {Object.entries(event.metadata)
-                          .map(([key, value]) => `${key}: ${String(value)}`)
-                          .join(' · ')}
-                      </dd>
-                    </div>
-                  ) : null}
-                </dl>
-              </li>
-            ))}
-          </ol>
+          <Table className="table-fixed" aria-label="Eventos de auditoría">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[19%] whitespace-normal break-words text-xs sm:text-sm">
+                  Fecha
+                </TableHead>
+                <TableHead className="w-[19%] whitespace-normal break-words text-xs sm:text-sm">
+                  Acción
+                </TableHead>
+                <TableHead className="w-[19%] whitespace-normal break-words text-xs sm:text-sm">
+                  Actor
+                </TableHead>
+                <TableHead className="w-[19%] whitespace-normal break-words text-xs sm:text-sm">
+                  Cuenta afectada
+                </TableHead>
+                <TableHead className="w-[12%] whitespace-normal break-words text-xs sm:text-sm">
+                  Resultado
+                </TableHead>
+                <TableHead className="w-[12%] whitespace-normal break-words text-xs sm:text-sm">
+                  Detalles
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {events.map((event) => (
+                <TableRow key={event.id}>
+                  <TableCell className="whitespace-normal break-words p-2 text-xs sm:text-sm">
+                    <time dateTime={event.occurredAt}>
+                      {new Intl.DateTimeFormat('es', {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      }).format(new Date(event.occurredAt))}
+                    </time>
+                  </TableCell>
+                  <TableCell className="whitespace-normal break-words p-2 text-xs sm:text-sm">
+                    <span className="font-medium">{event.type}</span>
+                    <span className="block text-muted-foreground">v{String(event.version)}</span>
+                  </TableCell>
+                  <TableCell className="whitespace-normal break-all p-2 text-xs sm:text-sm">
+                    {event.actor.realm === 'anonymous' ? (
+                      <span>
+                        Sistema público{' '}
+                        <span className="text-muted-foreground">(sin identificador)</span>
+                      </span>
+                    ) : (
+                      actorLabel(event.actor)
+                    )}
+                  </TableCell>
+                  <TableCell className="whitespace-normal break-all p-2 text-xs sm:text-sm">
+                    {subjectLabel(event.subject)}
+                  </TableCell>
+                  <TableCell className="whitespace-normal break-words p-2 text-xs sm:text-sm">
+                    <span
+                      className={
+                        event.result === 'success'
+                          ? 'font-medium text-foreground'
+                          : 'font-medium text-destructive'
+                      }
+                    >
+                      {event.result === 'success' ? 'Éxito' : 'Fallo'}
+                    </span>
+                  </TableCell>
+                  <TableCell className="whitespace-normal break-words p-2 text-xs sm:text-sm">
+                    <details className="group">
+                      <summary className="cursor-pointer rounded-sm text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        Ver
+                      </summary>
+                      <dl className="mt-2 max-h-72 w-[min(18rem,calc(100vw-2rem))] overflow-auto rounded-md border bg-muted/40 p-3 text-xs sm:max-h-none sm:w-64">
+                        <div>
+                          <dt className="font-medium">Request ID</dt>
+                          <dd className="break-all">{event.requestId}</dd>
+                        </div>
+                        {event.problemCode !== null ? (
+                          <div className="mt-2">
+                            <dt className="font-medium">Código de problema</dt>
+                            <dd className="break-words">{event.problemCode}</dd>
+                          </div>
+                        ) : null}
+                        <div className="mt-2">
+                          <dt className="font-medium">Versión</dt>
+                          <dd>{String(event.version)}</dd>
+                        </div>
+                        {event.metadata !== null ? (
+                          <div className="mt-2">
+                            <dt className="font-medium">Metadata segura</dt>
+                            <dd className="break-all">
+                              {Object.entries(event.metadata)
+                                .map(([key, value]) => `${key}: ${String(value)}`)
+                                .join(' · ')}
+                            </dd>
+                          </div>
+                        ) : null}
+                      </dl>
+                    </details>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
           {query.error !== null ? (
             <div role="alert" className="space-y-3">
               <p>{auditErrorMessage(query.error)}</p>
@@ -327,16 +373,18 @@ export function AuditList() {
             </div>
           ) : null}
           {query.hasNextPage && query.error === null ? (
-            <Button
-              variant="outline"
-              disabled={query.isFetchingNextPage}
-              aria-busy={query.isFetchingNextPage}
-              onClick={() => {
-                void retryAudit();
-              }}
-            >
-              {query.isFetchingNextPage ? 'Cargando…' : 'Cargar más'}
-            </Button>
+            <div className="flex justify-end">
+              <Button
+                variant="outline"
+                disabled={query.isFetchingNextPage}
+                aria-busy={query.isFetchingNextPage}
+                onClick={() => {
+                  void retryAudit();
+                }}
+              >
+                {query.isFetchingNextPage ? 'Cargando…' : 'Cargar más'}
+              </Button>
+            </div>
           ) : null}
         </div>
       ) : null}
