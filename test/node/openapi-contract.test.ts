@@ -73,6 +73,7 @@ describe('generated OpenAPI artifact', () => {
       'DELETE /v1/admin/users/{userId}/email-changes/{emailChangeId}',
       'POST /v1/admin/users/{userId}/deletion-requests',
       'PUT /v1/admin/users/{userId}/deletion-requests/{requestId}/status',
+      'POST /v1/admin/users/{userId}/deletion-requests/{requestId}/erase',
       'GET /v1/admin/users/{userId}/account-details',
       'PATCH /v1/admin/users/{userId}/account-details',
       'POST /v1/admin/auth/bootstrap',
