@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useGetOne } from 'ra-core';
 import type { ReactNode } from 'react';
@@ -712,6 +712,7 @@ export function UsersShow() {
   const { id } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const search = listSearch(location.state);
   const locationState: unknown = location.state;
   const fromPreviousDeletionInboxState =
@@ -976,6 +977,17 @@ export function UsersShow() {
                 key={`deletion-${query.data.id}`}
                 record={query.data}
                 refresh={() => query.refetch()}
+                onErased={() => {
+                  void queryClient.invalidateQueries({ queryKey: ['users'], refetchType: 'none' });
+                  void queryClient.invalidateQueries({
+                    queryKey: ['admin-reader-deletion-inbox'],
+                    refetchType: 'none',
+                  });
+                  void navigate(backPath, {
+                    replace: true,
+                    state: { readerErasureCompleted: true },
+                  });
+                }}
               />
             </div>
           </TabsContent>

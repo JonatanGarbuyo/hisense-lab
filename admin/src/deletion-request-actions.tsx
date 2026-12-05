@@ -56,9 +56,11 @@ function freezeCommand(command: PendingDeletionCommand): PendingDeletionCommand 
 export function DeletionRequestActions({
   record,
   refresh,
+  onErased,
 }: {
   record: AdminReaderDetail;
   refresh: () => Promise<unknown>;
+  onErased: () => void;
 }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -106,7 +108,7 @@ export function DeletionRequestActions({
       setConfirmation(null);
       setNote('');
       if (command.operation === 'erase') {
-        setStatus('El Reader se eliminó definitivamente.');
+        onErased();
         return;
       }
       try {

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { adminReaderDeletionInbox, ApiError } from './api.js';
 import { Button, buttonVariants } from './kit/components/ui/button.js';
 
@@ -20,6 +20,12 @@ function reviewPath(userId: string, state: InboxState, offset: number): string {
 }
 
 export function DeletionRequestInbox() {
+  const location = useLocation();
+  const locationState: unknown = location.state;
+  const readerErasureCompleted =
+    locationState !== null &&
+    typeof locationState === 'object' &&
+    Reflect.get(locationState, 'readerErasureCompleted') === true;
   const [searchParams, setSearchParams] = useSearchParams();
   const state = searchParams.get('state') === 'approved' ? 'approved' : 'pending_review';
   const parsedOffset = Number(searchParams.get('offset') ?? 0);
@@ -40,6 +46,7 @@ export function DeletionRequestInbox() {
       <h1 id="deletion-inbox-title" className="text-2xl font-bold tracking-tight">
         Solicitudes de eliminación
       </h1>
+      {readerErasureCompleted ? <p role="status">El Reader se eliminó definitivamente.</p> : null}
       <div className="flex flex-wrap gap-2" aria-label="Estado de solicitudes">
         <Button
           variant={state === 'pending_review' ? 'default' : 'outline'}

@@ -8,10 +8,11 @@ import { resolveAuthPolicy } from './policy.js';
 import { createIdentityAuth } from './auth.js';
 import { resolveAuthSecret } from './secret.js';
 import type { JWTVerifyGetKey } from 'jose';
+import type { R2Bucket } from '@cloudflare/workers-types';
 import { InMemoryAuthMailer } from './mailer.js';
 import { AdminReaderDetailSchema } from './contract.js';
 
-const workerEnv = env;
+const workerEnv = env as typeof env & { readonly FILES: R2Bucket };
 const testMigrations = env.TEST_MIGRATIONS as D1Migration[];
 const consumerOrigin = 'https://consumer.fixture.test';
 const clientId = '1234567890-fixture.apps.googleusercontent.com';
@@ -29,6 +30,7 @@ const app = createApp({
 function testEnv(overrides: Partial<Env> = {}): Env {
   return {
     DB: workerEnv.DB,
+    FILES: workerEnv.FILES,
     ENVIRONMENT: 'test',
     AUTH_REGISTRATION_ENABLED: 'true',
     AUTH_EMAIL_PASSWORD_ENABLED: 'true',
@@ -192,6 +194,18 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await workerEnv.FILES.list({
+      prefix: 'account-photos/',
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    if (page.objects.length > 0) {
+      await workerEnv.FILES.delete(page.objects.map(({ key }) => key));
+    }
+    if (!page.truncated) break;
+    cursor = page.cursor;
+  }
   await workerEnv.DB.batch([
     workerEnv.DB.prepare('DELETE FROM "admin_session"'),
     workerEnv.DB.prepare('DELETE FROM "admin_account"'),
@@ -213,6 +227,131 @@ beforeEach(async () => {
 });
 
 describe('Google Reader login HTTP contract', () => {
+  it('erases and re-registers the same GIS identity through fresh HTTP credentials', async () => {
+    const email = 'gis-erasure-reader@gmail.com';
+    const subject = 'synthetic-gis-subject-erasure-reuse';
+    const initialAttempt = await issueNonce();
+    const initialCredential = await signedGoogleCredential({
+      nonce: initialAttempt.nonce,
+      subject,
+      email,
+    });
+    const initialLogin = await submitGoogleCredential(initialAttempt, initialCredential);
+    expect(initialLogin.status).toBe(200);
+    const initialSessionCookie = cookiePairs(initialLogin).find((cookie) =>
+      cookie.startsWith('rch-reader.'),
+    );
+    expect(
+      initialSessionCookie,
+      `Expected Reader session cookie; received ${cookiePairs(initialLogin)
+        .map((cookie) => cookie.split('=', 1)[0])
+        .join(', ')}`,
+    ).toBeDefined();
+    const initialMeResponse = await app.request(
+      '/v1/me',
+      { method: 'GET', headers: requestHeaders(initialSessionCookie) },
+      testEnv(),
+    );
+    expect(initialMeResponse.status).toBe(200);
+    const initialMe = (await initialMeResponse.json()) as { id: string; email: string };
+    expect(initialMe.email).toBe(email);
+    await workerEnv.DB.prepare(
+      `UPDATE "user" SET name = ?, phone = ?, first_name = ?, last_name = ? WHERE id = ?`,
+    )
+      .bind('Previous GIS personal data', '+1-555-0100', 'Previous', 'Identity', initialMe.id)
+      .run();
+
+    const administratorCookie = await bootstrapAdministratorCookie();
+    const readerDetailResponse = await app.request(
+      `/v1/admin/users/${initialMe.id}`,
+      { method: 'GET', headers: requestHeaders(administratorCookie) },
+      testEnv(),
+    );
+    expect(readerDetailResponse.status).toBe(200);
+    const readerDetail = (await readerDetailResponse.json()) as { revision: number };
+    const deletionRequestResponse = await app.request(
+      `/v1/admin/users/${initialMe.id}/deletion-requests`,
+      {
+        method: 'POST',
+        headers: new Headers({
+          ...Object.fromEntries(requestHeaders(administratorCookie)),
+          'if-match': `"${String(readerDetail.revision)}"`,
+          'idempotency-key': 'gis-erasure-request-create',
+        }),
+        body: JSON.stringify({}),
+      },
+      testEnv(),
+    );
+    expect(deletionRequestResponse.status).toBe(201);
+    const deletionRequest = (await deletionRequestResponse.json()) as { requestId: string };
+    const eraseResponse = await app.request(
+      `/v1/admin/users/${initialMe.id}/deletion-requests/${deletionRequest.requestId}/erase`,
+      {
+        method: 'POST',
+        headers: new Headers({
+          ...Object.fromEntries(requestHeaders(administratorCookie)),
+          'if-match': '"1"',
+          'idempotency-key': 'gis-erasure-confirmation',
+        }),
+        body: JSON.stringify({}),
+      },
+      testEnv(),
+    );
+    expect(eraseResponse.status).toBe(200);
+    const oldSessionAfterErasure = await app.request(
+      '/v1/me',
+      { method: 'GET', headers: requestHeaders(initialSessionCookie) },
+      testEnv(),
+    );
+    expect(oldSessionAfterErasure.status).toBe(401);
+
+    const replacementAttempt = await issueNonce();
+    expect(replacementAttempt.nonce).not.toBe(initialAttempt.nonce);
+    const replacementCredential = await signedGoogleCredential({
+      nonce: replacementAttempt.nonce,
+      subject,
+      email,
+    });
+    const replacementLogin = await submitGoogleCredential(
+      replacementAttempt,
+      replacementCredential,
+    );
+    expect(replacementLogin.status).toBe(200);
+    const replacementSessionCookie = cookiePairs(replacementLogin).find((cookie) =>
+      cookie.startsWith('rch-reader.'),
+    );
+    expect(replacementSessionCookie).toBeDefined();
+    const replacementMeResponse = await app.request(
+      '/v1/me',
+      { method: 'GET', headers: requestHeaders(replacementSessionCookie) },
+      testEnv(),
+    );
+    expect(replacementMeResponse.status).toBe(200);
+    const replacementMe = (await replacementMeResponse.json()) as { id: string; email: string };
+    expect(replacementMe.id).not.toBe(initialMe.id);
+    expect(replacementMe.email).toBe(email);
+    expect(
+      await workerEnv.DB.prepare(
+        `SELECT id, name, phone, first_name, last_name FROM "user" WHERE id = ?`,
+      )
+        .bind(replacementMe.id)
+        .first(),
+    ).toEqual({
+      id: replacementMe.id,
+      name: email,
+      phone: null,
+      first_name: null,
+      last_name: null,
+    });
+    expect(
+      await workerEnv.DB.prepare(
+        `SELECT user_id FROM account WHERE provider_id = 'google' AND account_id = ?`,
+      )
+        .bind(subject)
+        .first<{ user_id: string }>(),
+    ).toEqual({ user_id: replacementMe.id });
+  });
+
   it('creates a verified Gmail Reader and establishes the ordinary Reader session', async () => {
     await workerEnv.DB.batch([
       workerEnv.DB.prepare('DELETE FROM account'),

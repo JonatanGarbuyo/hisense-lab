@@ -33,41 +33,61 @@ const filters: ReactElement[] = [
 function UsersListContent() {
   const { data, total, error, isPending, isFetching, refetch } = useListContext<AdminUser>();
   const location = useLocation();
+  const locationState: unknown = location.state;
+  const readerErasureCompleted =
+    locationState !== null &&
+    typeof locationState === 'object' &&
+    Reflect.get(locationState, 'readerErasureCompleted') === true;
+  const erasureNotice = readerErasureCompleted ? (
+    <p role="status">El Reader se eliminó definitivamente.</p>
+  ) : null;
 
   if (isPending || isFetching) {
-    return <p role="status">Cargando usuarios…</p>;
+    return (
+      <>
+        {erasureNotice}
+        <p role="status">Cargando usuarios…</p>
+      </>
+    );
   }
 
   if (error !== null) {
     return (
-      <div role="alert">
-        <p>
-          {error instanceof ApiError && error.status === 403
-            ? 'Acceso denegado'
-            : 'No pudimos cargar los usuarios. Tu sesión se conserva.'}
-        </p>
-        <Button
-          onClick={() => {
-            void refetch();
-          }}
-        >
-          Reintentar
-        </Button>
-      </div>
+      <>
+        {erasureNotice}
+        <div role="alert">
+          <p>
+            {error instanceof ApiError && error.status === 403
+              ? 'Acceso denegado'
+              : 'No pudimos cargar los usuarios. Tu sesión se conserva.'}
+          </p>
+          <Button
+            onClick={() => {
+              void refetch();
+            }}
+          >
+            Reintentar
+          </Button>
+        </div>
+      </>
     );
   }
 
   if (data.length === 0) {
     return (
-      <div role="status" className="py-16 text-center">
-        <h2 className="text-xl font-semibold">Sin resultados</h2>
-        <p className="text-muted-foreground">No hay usuarios que coincidan con esta búsqueda.</p>
-      </div>
+      <>
+        {erasureNotice}
+        <div role="status" className="py-16 text-center">
+          <h2 className="text-xl font-semibold">Sin resultados</h2>
+          <p className="text-muted-foreground">No hay usuarios que coincidan con esta búsqueda.</p>
+        </div>
+      </>
     );
   }
 
   return (
     <>
+      {erasureNotice}
       <p role="status">
         {total} {total === 1 ? 'usuario' : 'usuarios'} en total
       </p>

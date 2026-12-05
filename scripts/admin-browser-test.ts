@@ -5356,6 +5356,118 @@ export async function runAdminBrowserTest(): Promise<void> {
     await administratorInvitationAcceptance(page, base, browser, (value) => {
       phase = value;
     });
+
+    phase = 'isolated Reader erasure browser fixture';
+    await page.goto(`${base}/admin/users`);
+    await visible(page, 'Usuarios');
+    cookieHeader = (await context.cookies())
+      .map(({ name, value }) => `${name}=${value}`)
+      .join('; ');
+    const erasureEmail = 'qa-erasure-success@example.com';
+    const registeredErasureReader = await http('/v1/auth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'QA Erasure Reader', email: erasureEmail, password }),
+    });
+    assert(registeredErasureReader.status === 201, 'erasure Reader fixture registers over HTTP');
+    await registeredErasureReader.arrayBuffer();
+    await sql(`UPDATE "user" SET email_verified = 1 WHERE email = '${erasureEmail}'`);
+    const erasureLogin = await http('/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: erasureEmail, password }),
+    });
+    assert(erasureLogin.status === 200, 'erasure Reader fixture signs in over HTTP');
+    const erasureReaderCookie = erasureLogin.headers.get('set-cookie')?.split(';')[0];
+    assert(erasureReaderCookie !== undefined, 'erasure Reader session cookie is available');
+    const erasureReaderMe = await http('/v1/me', {
+      headers: { cookie: erasureReaderCookie },
+    });
+    assert(erasureReaderMe.status === 200, 'erasure Reader fixture has an ordinary session');
+    const erasureReader = (await erasureReaderMe.json()) as { id: string };
+    const erasureReaderDetailResponse = await http(
+      `/v1/admin/users/${encodeURIComponent(erasureReader.id)}`,
+      { headers: { cookie: cookieHeader } },
+    );
+    assert(erasureReaderDetailResponse.status === 200, 'Admin reads erasure fixture detail');
+    const erasureReaderDetail = (await erasureReaderDetailResponse.json()) as {
+      revision: number;
+    };
+    const pendingInboxBefore = await http('/v1/admin/deletion-requests?state=pending_review', {
+      headers: { cookie: cookieHeader },
+    });
+    assert(pendingInboxBefore.status === 200, 'Admin reads pending inbox before erasure');
+    const pendingCountBefore = (await pendingInboxBefore.json()) as { pendingCount: number };
+    const erasureCreated = await http(
+      `/v1/admin/users/${encodeURIComponent(erasureReader.id)}/deletion-requests`,
+      {
+        method: 'POST',
+        headers: {
+          cookie: cookieHeader,
+          'content-type': 'application/json',
+          'if-match': `"${String(erasureReaderDetail.revision)}"`,
+          'idempotency-key': 'browser-erasure-request-create',
+        },
+        body: JSON.stringify({}),
+      },
+    );
+    assert(erasureCreated.status === 201, 'Admin creates erasure request over HTTP');
+    const erasureRequest = (await erasureCreated.json()) as { requestId: string };
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${base}/admin/users/deletion-requests?state=pending_review&offset=0`);
+    await visible(page, 'Solicitudes de eliminación');
+    const erasureInboxRow = page.locator('li').filter({ hasText: erasureEmail });
+    await erasureInboxRow.getByRole('link', { name: 'Revisar solicitud', exact: true }).click();
+    await visible(page, 'Detalle de usuario');
+    await page.getByRole('tab', { name: 'Ciclo de vida', exact: true }).click();
+    await page.getByRole('button', { name: 'Aprobar y eliminar', exact: true }).click();
+    const successfulEraseDialog = page.getByRole('alertdialog', { name: 'Confirmar acción' });
+    await successfulEraseDialog.waitFor();
+    assert(
+      (await successfulEraseDialog.innerText()).includes('Esta acción es irreversible.'),
+      'successful erase requires explicit irreversible confirmation',
+    );
+    await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
+    phase = 'confirmed erasure returns to and refreshes inbox';
+    await page.waitForURL((url) => url.pathname === '/admin/users/deletion-requests');
+    const erasureSuccessNotice = page.getByText('El Reader se eliminó definitivamente.', {
+      exact: true,
+    });
+    await erasureSuccessNotice.waitFor();
+    assert(
+      (await erasureSuccessNotice.getAttribute('role')) === 'status',
+      'success is announced without including Reader data',
+    );
+    const expectedPendingCount = Math.max(0, pendingCountBefore.pendingCount);
+    const erasedReaderDetail = await http(
+      `/v1/admin/users/${encodeURIComponent(erasureReader.id)}`,
+      { headers: { cookie: cookieHeader } },
+    );
+    assert(erasedReaderDetail.status === 404, 'erased Reader is no longer addressable by Admin');
+    const erasedRequestStillListed = await http(
+      '/v1/admin/deletion-requests?state=pending_review',
+      { headers: { cookie: cookieHeader } },
+    );
+    const pendingAfterErase = (await erasedRequestStillListed.json()) as {
+      items: { requestId: string }[];
+      pendingCount: number;
+    };
+    assert(
+      erasedRequestStillListed.status === 200 &&
+        !pendingAfterErase.items.some((item) => item.requestId === erasureRequest.requestId) &&
+        pendingAfterErase.pendingCount === expectedPendingCount,
+      'inbox list and counter refresh after successful erasure',
+    );
+    assert(
+      (await page.locator('li').filter({ hasText: erasureEmail }).count()) === 0,
+      'erased Reader is absent from destination inbox list',
+    );
+    await page
+      .getByRole('status')
+      .getByText(`${String(expectedPendingCount)} solicitudes pendientes de revisión`, {
+        exact: true,
+      })
+      .waitFor();
     await context.close();
     console.log(
       'Administration browser acceptance passed: admin, list/detail, regular denial, retry, expiry, logout, routing and keyboard/mobile.',
