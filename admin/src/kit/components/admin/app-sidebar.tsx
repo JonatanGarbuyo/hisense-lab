@@ -219,7 +219,21 @@ export const ResourceMenuItem = ({
           <List />
         )}
         <span className="min-w-0 flex-1 truncate">{getResourceLabel(name, 2)}</span>
-        {hasSubmenu ? (submenuOpen ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />) : null}
+        {hasSubmenu ? (
+          submenuOpen ? (
+            <ChevronDown
+              data-admin-nav-chevron="true"
+              className="group-data-[collapsible=icon]:hidden"
+              aria-hidden="true"
+            />
+          ) : (
+            <ChevronRight
+              data-admin-nav-chevron="true"
+              className="group-data-[collapsible=icon]:hidden"
+              aria-hidden="true"
+            />
+          )
+        ) : null}
       </SidebarMenuButton>
       {hasSubmenu ? (
         <SidebarMenuSub

@@ -2524,6 +2524,11 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await zoomSession.send('Emulation.clearDeviceMetricsOverride');
     await page.setViewportSize({ width: desktopWidth, height: 800 });
+    const sidebarToggle = page.getByRole('button', { name: 'Alternar menú', exact: true });
+    const initialSidebarState = await page.evaluate<string>(
+      `document.querySelector('[data-slot="sidebar"][data-collapsible]')?.getAttribute('data-state') ?? 'missing'`,
+    );
+    if (initialSidebarState === 'collapsed') await sidebarToggle.click();
     const usersCollapsedToggle = page.getByRole('button', { name: 'Usuarios', exact: true });
     await usersCollapsedToggle.focus();
     await page.keyboard.press('Enter');
@@ -2531,33 +2536,169 @@ export async function runAdminBrowserTest(): Promise<void> {
       (await usersCollapsedToggle.getAttribute('aria-expanded')) === 'true',
       'keyboard opens Users group before collapsing the sidebar',
     );
-    const sidebarToggle = page.getByRole('button', { name: 'Alternar menú', exact: true });
+    assert(
+      await page.evaluate<boolean>(
+        `getComputedStyle(document.querySelector('[aria-controls="users-submenu"] [data-admin-nav-chevron]')).display !== 'none'`,
+      ),
+      'expanded sidebar keeps the Users chevron visible',
+    );
     await sidebarToggle.click();
+    await page.waitForFunction(
+      `document.querySelector('[aria-controls="users-submenu"]')?.getBoundingClientRect().width === 32`,
+    );
     const flyoutGeometry = await page.evaluate<{
       left: number;
       right: number;
       viewport: number;
-      display: string;
-      submenuDisplay: string;
-      classes: string;
+      groupExpanded: string | null;
+      button: { x: number; y: number; width: number; height: number };
+      icon: { x: number; y: number; width: number; height: number };
+      chevronDisplay: string;
+      links: { left: number; right: number }[];
     }>(`(() => {
-      const element = document.querySelector('a[href="/admin/users/deletion-requests"]');
+      const element = document.querySelector('#users-submenu a[href="/admin/users/deletion-requests"]');
       if (!(element instanceof HTMLElement)) throw new Error('collapsed flyout link missing');
       const rect = element.getBoundingClientRect();
-      const submenu = element.closest('[data-slot="sidebar-menu-sub"]');
+      const group = document.querySelector('[aria-controls="users-submenu"]');
+      const button = group?.getBoundingClientRect();
+      const icon = group?.querySelector('[data-admin-nav-icon]')?.getBoundingClientRect();
+      const chevron = group?.querySelector('[data-admin-nav-chevron]');
+      const links = [...document.querySelectorAll('#users-submenu a')].map(link => {
+        const linkRect = link.getBoundingClientRect();
+        return { left: linkRect.left, right: linkRect.right };
+      });
+      if (!button || !icon || !chevron) throw new Error('Users group geometry missing');
       return {
         left: rect.left,
         right: rect.right,
         viewport: window.innerWidth,
-        display: getComputedStyle(element).display,
-        submenuDisplay: submenu ? getComputedStyle(submenu).display : 'missing',
-        classes: submenu?.getAttribute('class') ?? 'missing',
+        groupExpanded: group?.getAttribute('aria-expanded') ?? null,
+        button: { x: button.x, y: button.y, width: button.width, height: button.height },
+        icon: { x: icon.x, y: icon.y, width: icon.width, height: icon.height },
+        chevronDisplay: getComputedStyle(chevron).display,
+        links,
       };
     })()`);
     assert(
-      flyoutGeometry.left >= 0 && flyoutGeometry.right <= flyoutGeometry.viewport,
-      `collapsed sidebar flyout is fully visible (${JSON.stringify(flyoutGeometry)})`,
+      flyoutGeometry.groupExpanded === 'true' &&
+        flyoutGeometry.button.width === 32 &&
+        flyoutGeometry.button.height === 32 &&
+        flyoutGeometry.icon.x >= flyoutGeometry.button.x &&
+        flyoutGeometry.icon.x + flyoutGeometry.icon.width <=
+          flyoutGeometry.button.x + flyoutGeometry.button.width &&
+        flyoutGeometry.chevronDisplay === 'none' &&
+        flyoutGeometry.left >= 0 &&
+        flyoutGeometry.right <= flyoutGeometry.viewport &&
+        flyoutGeometry.links.every(
+          (link) => link.left >= 0 && link.right <= flyoutGeometry.viewport,
+        ),
+      `collapsed Users icon and flyout fit without a visible chevron (${JSON.stringify(flyoutGeometry)})`,
     );
+    await usersCollapsedToggle.focus();
+    await page.keyboard.press('Tab');
+    assert(
+      await page.evaluate<boolean>(
+        `document.activeElement?.getAttribute('href') === '/admin/users'`,
+      ),
+      'collapsed Users group exposes its first child through keyboard tab order',
+    );
+    await page.keyboard.press('Tab');
+    assert(
+      await page.evaluate<boolean>(
+        `document.activeElement?.getAttribute('href') === '/admin/users/deletion-requests'`,
+      ),
+      'collapsed Users group exposes its second child through keyboard tab order',
+    );
+    await page.keyboard.press('Enter');
+    await page.waitForURL('**/admin/users/deletion-requests');
+    await page.goto(`${base}/admin/`);
+    const sidebarStateBeforeAdministrators = await page.evaluate<string>(
+      `document.querySelector('[data-slot="sidebar"][data-collapsible]')?.getAttribute('data-state') ?? 'missing'`,
+    );
+    if (sidebarStateBeforeAdministrators !== 'collapsed') await sidebarToggle.click();
+
+    const administratorsCollapsedToggle = page.getByRole('button', {
+      name: 'Administradores',
+      exact: true,
+    });
+    await page.waitForFunction(
+      `document.querySelector('[aria-controls="administrators-submenu"]')?.getBoundingClientRect().width === 32`,
+    );
+    await administratorsCollapsedToggle.focus();
+    await page.keyboard.press('Enter');
+    const administratorsFlyout = await page.evaluate<{
+      left: number;
+      right: number;
+      viewport: number;
+      groupExpanded: string | null;
+      button: { x: number; y: number; width: number; height: number };
+      icon: { x: number; y: number; width: number; height: number };
+      chevronDisplay: string;
+      links: { left: number; right: number }[];
+    }>(`(() => {
+      const element = document.querySelector('#administrators-submenu a[href="/admin/administrators/invitations"]');
+      if (!(element instanceof HTMLElement)) throw new Error('Administrators flyout link missing');
+      const rect = element.getBoundingClientRect();
+      const group = document.querySelector('[aria-controls="administrators-submenu"]');
+      const button = group?.getBoundingClientRect();
+      const icon = group?.querySelector('[data-admin-nav-icon]')?.getBoundingClientRect();
+      const chevron = group?.querySelector('[data-admin-nav-chevron]');
+      const links = [...document.querySelectorAll('#administrators-submenu a')].map(link => {
+        const linkRect = link.getBoundingClientRect();
+        return { left: linkRect.left, right: linkRect.right };
+      });
+      if (!button || !icon || !chevron) throw new Error('Administrators group geometry missing');
+      return {
+        left: rect.left,
+        right: rect.right,
+        viewport: window.innerWidth,
+        groupExpanded: group?.getAttribute('aria-expanded') ?? null,
+        button: { x: button.x, y: button.y, width: button.width, height: button.height },
+        icon: { x: icon.x, y: icon.y, width: icon.width, height: icon.height },
+        chevronDisplay: getComputedStyle(chevron).display,
+        links,
+      };
+    })()`);
+    assert(
+      administratorsFlyout.groupExpanded === 'true' &&
+        administratorsFlyout.button.width === 32 &&
+        administratorsFlyout.button.height === 32 &&
+        administratorsFlyout.icon.x >= administratorsFlyout.button.x &&
+        administratorsFlyout.icon.x + administratorsFlyout.icon.width <=
+          administratorsFlyout.button.x + administratorsFlyout.button.width &&
+        administratorsFlyout.chevronDisplay === 'none' &&
+        administratorsFlyout.left >= 0 &&
+        administratorsFlyout.right <= administratorsFlyout.viewport &&
+        administratorsFlyout.links.every(
+          (link) => link.left >= 0 && link.right <= administratorsFlyout.viewport,
+        ),
+      `collapsed Administrators icon and flyout fit without a visible chevron (${JSON.stringify(administratorsFlyout)})`,
+    );
+    await administratorsCollapsedToggle.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    assert(
+      await page.evaluate<boolean>(
+        `document.activeElement?.getAttribute('href') === '/admin/administrators/invitations'`,
+      ),
+      'collapsed Administrators group exposes Invitations through keyboard tab order',
+    );
+    await page.keyboard.press('Enter');
+    await page.waitForURL('**/admin/administrators/invitations');
+    console.info(
+      'Collapsed navigation evidence:',
+      JSON.stringify({ users: flyoutGeometry, administrators: administratorsFlyout }),
+    );
+    await page.goto(`${base}/admin/`);
+    const sidebarStateBeforeUsers = await page.evaluate<string>(
+      `document.querySelector('[data-slot="sidebar"][data-collapsible]')?.getAttribute('data-state') ?? 'missing'`,
+    );
+    if (sidebarStateBeforeUsers !== 'collapsed') await sidebarToggle.click();
+    await page.waitForFunction(
+      `document.querySelector('[aria-controls="users-submenu"]')?.getBoundingClientRect().width === 32`,
+    );
+    await usersCollapsedToggle.focus();
+    await page.keyboard.press('Enter');
     await sidebarToggle.click();
     const wrappedInboxLink = page.getByRole('link', {
       name: 'Solicitudes de eliminación',
@@ -2670,6 +2811,15 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'Alternar menú', exact: true }).click();
+    assert(
+      (await page
+        .getByRole('button', { name: 'Usuarios', exact: true })
+        .getAttribute('aria-expanded')) === 'true' &&
+        (await page.evaluate<boolean>(
+          `getComputedStyle(document.querySelector('[aria-controls="users-submenu"] [data-admin-nav-chevron]')).display !== 'none'`,
+        )),
+      'mobile drawer keeps the open group chevron and expanded state',
+    );
     const mobileUsersList = page.getByRole('link', {
       name: 'Listado de usuarios',
       exact: true,
@@ -2704,6 +2854,15 @@ export async function runAdminBrowserTest(): Promise<void> {
       `mobile drawer exposes the full Users child link (${JSON.stringify(mobileUsersListGeometry)})`,
     );
     await page.keyboard.press('Escape');
+    await page.waitForFunction(
+      `document.activeElement?.getAttribute('data-slot') === 'sidebar-trigger'`,
+    );
+    assert(
+      await page.evaluate<boolean>(
+        `document.activeElement?.getAttribute('data-sidebar') === 'trigger' && document.activeElement.textContent?.includes('Alternar menú') === true`,
+      ),
+      'Escape closes the mobile drawer and restores focus to its opening control',
+    );
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.getByText('Pendiente de revisión', { exact: true }).waitFor();
     assert(
