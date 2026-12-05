@@ -2,9 +2,10 @@
 
 ## Status
 
-Accepted for the local/sandbox implementation in tickets #352/#353. Production
-is explicitly blocked. This decision does not authorize backup mutation,
-remote data repair, or erasure of an Administrator or another Reader.
+Accepted for the local/sandbox implementation in tickets #352/#353 and revised
+by #356 for the narrow Administrator Audit projection. Production is explicitly
+blocked. This decision does not authorize backup mutation, remote data repair,
+or erasure of an Administrator or another Reader.
 
 ## Context
 
@@ -89,12 +90,27 @@ operation, executed in the same D1 commit as erasure:
   request correlation from the affected row. Do not redact rows for other
   Readers or Administrators.
 - Append one new erasure-completed event whose actor is the executing
-  Administrator, subject is absent, and metadata contains only the opaque
-  receipt reference. The event is not linkable to the deleted Reader.
+  Administrator, subject is redacted, and metadata contains only the opaque
+  receipt reference. The event itself contains no Reader ID; #356 stores its
+  permitted Audit-only ID association separately from the Event Ledger.
 
 This exception exists only to remove identifying material while retaining
-non-identifying event history and the minimum completion evidence. It does not
-authorize changing event meaning, timestamps or unrelated rows.
+non-identifying event history and the minimum completion evidence. #356 revises
+the former no-linkability rule narrowly: retain the original internal Reader ID
+solely as an Audit Admin correlation key for the redacted lifecycle rows and
+completion event. Do not retain email, Google subject, request correlation,
+notes, or identifying metadata for this projection. This retention is not
+anonymization. Existing rows already redacted before #356 remain without an ID;
+do not infer, restore, or backfill one. A newly registered Reader, including one
+with the same email or Google identity, receives a different ID and never
+inherits the deleted Reader's audit history. Audit access and event scope remain
+unchanged; deleted Readers have no detail link. This does not authorize changing
+event meaning, timestamps or unrelated rows.
+
+The original ID may be exposed only to Administrators already authorized for
+Audit, as an exact filter and a deleted-account grouping label. The projection
+must distinguish the deleted account from an active Reader and must never
+interpret the internal redaction sentinel as a Request ID.
 
 ### Concurrency and failure risks
 
@@ -135,9 +151,13 @@ authorize changing event meaning, timestamps or unrelated rows.
   reservations.
 - The exception and the ownership map must be revisited whenever a new
   Reader-owned table, external object type, or identity reference is added.
+- The ID retained for Audit is the only Reader identifier permitted after
+  erasure. It exists only to correlate redacted Audit events and is not identity
+  restoration or a link to a subsequently created account.
 
 ## References
 
-- Decisions #334 and #335; specification #352; implementation ticket #353.
+- Decisions #334 and #335; specification #352; implementation tickets #353
+  and #356.
 - ADR-0003 (object storage separation), ADR-0004 (D1), ADR-0007 (contracts),
   ADR-0011 (Worker/D1 test seam), ADR-0014 (Reader/Administrator isolation).

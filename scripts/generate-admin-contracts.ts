@@ -228,6 +228,7 @@ export type AdminAuditEventsQuery = {
   limit: NonNullable<AdminAuditEventsQueryParameters['limit']>;
   cursor?: AdminAuditEventsQueryParameters['cursor'];
   actorId?: AdminAuditEventsQueryParameters['actorId'];
+  readerId?: AdminAuditEventsQueryParameters['readerId'];
   action?: AdminAuditEventsQueryParameters['action'];
   result?: AdminAuditEventsQueryParameters['result'];
   from?: AdminAuditEventsQueryParameters['from'];

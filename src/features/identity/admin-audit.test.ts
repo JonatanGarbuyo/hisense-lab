@@ -173,6 +173,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   const db = workerEnv.DB;
   await db.batch([
+    db.prepare('DELETE FROM reader_erasure_audit_reference'),
     db.prepare('DELETE FROM identity_event'),
     db.prepare('DELETE FROM admin_idempotency_record'),
     db.prepare('DELETE FROM administrator_message_workflow'),
@@ -254,6 +255,7 @@ describe('GET /v1/admin/audit-events', () => {
       'cursor',
       'from',
       'limit',
+      'readerId',
       'result',
       'to',
     ]);
@@ -428,6 +430,7 @@ describe('GET /v1/admin/audit-events', () => {
     });
     expect(Object.keys(audit.items[0] ?? {}).sort()).toEqual([
       'actor',
+      'deletedReaderId',
       'id',
       'metadata',
       'occurredAt',
@@ -735,6 +738,128 @@ describe('GET /v1/admin/audit-events', () => {
     const absentActor = await get('/v1/admin/audit-events?actorId=no-such-actor', actor.cookie);
     expect(absentActor.status).toBe(200);
     expect(await absentActor.json()).toEqual({ items: [], nextCursor: null });
+  });
+
+  it('projects redacted Reader events and completion receipts by exact deleted Reader ID only', async () => {
+    const actor = await bootstrapAdministrator();
+    await workerEnv.DB.prepare('DELETE FROM identity_event').run();
+    await seedEvent({
+      id: 'deleted-reader-history',
+      type: 'deletion-requested',
+      occurredAt: Date.UTC(2025, 0, 1),
+      actorRealm: 'reader',
+      actorId: '[redacted]',
+      subjectRealm: 'redacted',
+      subjectId: '[redacted]',
+      result: 'success',
+      requestId: '[redacted]',
+    });
+    await seedEvent({
+      id: 'deleted-reader-receipt-event',
+      type: 'reader-erasure-completed',
+      occurredAt: Date.UTC(2025, 0, 2),
+      actorRealm: 'administrator',
+      actorId: actor.id,
+      subjectRealm: 'redacted',
+      subjectId: '[redacted]',
+      result: 'success',
+      requestId: 'receipt-operation-reference',
+      metadata: { operationId: 'receipt-operation-reference' },
+    });
+    await seedEvent({
+      id: 'previously-redacted-history',
+      type: 'deletion-requested',
+      occurredAt: Date.UTC(2024, 0, 1),
+      actorRealm: 'reader',
+      actorId: '[redacted]',
+      subjectRealm: 'redacted',
+      subjectId: '[redacted]',
+      result: 'success',
+      requestId: '[redacted]',
+    });
+    await seedEvent({
+      id: 'unlinked-erasure-completion',
+      type: 'reader-erasure-completed',
+      occurredAt: Date.UTC(2023, 0, 1),
+      actorRealm: 'administrator',
+      actorId: actor.id,
+      subjectRealm: 'redacted',
+      subjectId: '[redacted]',
+      result: 'success',
+      requestId: 'unlinked-operation-reference',
+      metadata: { operationId: 'unlinked-operation-reference' },
+    });
+    await seedEvent({
+      id: 'invalid-sentinel-request-row',
+      type: 'deletion-approved',
+      occurredAt: Date.UTC(2022, 0, 1),
+      actorRealm: 'administrator',
+      actorId: actor.id,
+      result: 'success',
+      requestId: '[redacted]',
+    });
+    await workerEnv.DB.batch([
+      workerEnv.DB.prepare(
+        'INSERT INTO reader_erasure_audit_reference (event_id, reader_id) VALUES (?, ?)',
+      ).bind('deleted-reader-history', 'deleted-reader-id'),
+      workerEnv.DB.prepare(
+        'INSERT INTO reader_erasure_audit_reference (event_id, reader_id) VALUES (?, ?)',
+      ).bind('deleted-reader-receipt-event', 'deleted-reader-id'),
+    ]);
+
+    const filtered = await get('/v1/admin/audit-events?readerId=deleted-reader-id', actor.cookie);
+    expect(filtered.status).toBe(200);
+    const events = (await filtered.json()) as {
+      items: {
+        id: string;
+        type: string;
+        requestId: string | null;
+        deletedReaderId: string | null;
+        subject: unknown;
+      }[];
+    };
+    expect(events.items).toEqual([
+      expect.objectContaining({
+        id: 'deleted-reader-receipt-event',
+        type: 'reader-erasure-completed',
+        requestId: null,
+        deletedReaderId: 'deleted-reader-id',
+        subject: null,
+      }),
+      expect.objectContaining({
+        id: 'deleted-reader-history',
+        type: 'deletion-requested',
+        requestId: null,
+        deletedReaderId: 'deleted-reader-id',
+        subject: null,
+      }),
+    ]);
+    expect(JSON.stringify(events)).not.toContain('[redacted]');
+    expect(JSON.stringify(events)).not.toContain('receipt-operation-reference');
+
+    const exactMiss = await get('/v1/admin/audit-events?readerId=deleted-reader-i', actor.cookie);
+    expect(exactMiss.status).toBe(200);
+    expect(await exactMiss.json()).toEqual({ items: [], nextCursor: null });
+    const withoutReference = await get('/v1/admin/audit-events', actor.cookie);
+    expect(withoutReference.status).toBe(200);
+    const unfiltered = (await withoutReference.json()) as {
+      items: { id: string; deletedReaderId: string | null; requestId: string | null }[];
+    };
+    expect(unfiltered.items).toContainEqual({
+      id: 'previously-redacted-history',
+      version: 1,
+      type: 'deletion-requested',
+      occurredAt: '2024-01-01T00:00:00.000Z',
+      actor: { realm: 'reader' },
+      subject: null,
+      result: 'success',
+      requestId: null,
+      deletedReaderId: null,
+      problemCode: null,
+      metadata: null,
+    });
+    expect(JSON.stringify(unfiltered)).not.toContain('unlinked-erasure-completion');
+    expect(JSON.stringify(unfiltered)).not.toContain('invalid-sentinel-request-row');
   });
 
   it('continues opaque pagination after redacting rows that fail the safe projection', async () => {

@@ -225,6 +225,13 @@
       "when": 1796487386074,
       "tag": "0031_reader_erasure_receipt",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1796501340779,
+      "tag": "0032_reader_erasure_audit_reference",
+      "breakpoints": true
     }
   ]
 }

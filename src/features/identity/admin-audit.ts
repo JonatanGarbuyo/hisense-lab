@@ -58,6 +58,7 @@ const ADMIN_AUDIT_EVENT_ALLOWLIST = [
   { version: 1, type: 'administrator-invitation-cancelled' },
   { version: 1, type: 'administrator-invitation-expired' },
   { version: 1, type: 'administrator-invitation-accepted' },
+  { version: 1, type: 'reader-erasure-completed' },
 ] as const;
 
 const PROBLEM_CODE_SET = new Set<string>(AdminAuditProblemCodeSchema.options);
@@ -108,6 +109,7 @@ interface AuditRow {
   readonly subject_id: string | null;
   readonly result: 'success' | 'failure';
   readonly request_id: string;
+  readonly deleted_reader_id: string | null;
   readonly problem_code: string | null;
   readonly metadata: string | null;
 }
@@ -261,6 +263,36 @@ function safeProblemCode(value: string | null): AdminAuditProblemCode | null {
 }
 
 function projectEvent(row: AuditRow): AdminAuditEvent | null {
+  const redacted =
+    row.type !== 'reader-erasure-completed' &&
+    row.request_id === '[redacted]' &&
+    row.metadata === null &&
+    ((row.actor_realm === 'reader' && row.actor_id === '[redacted]') ||
+      (row.subject_realm === 'redacted' && row.subject_id === '[redacted]'));
+  let completionMetadata: unknown;
+  try {
+    completionMetadata = row.metadata === null ? null : JSON.parse(row.metadata);
+  } catch {
+    completionMetadata = null;
+  }
+  const completion =
+    row.type === 'reader-erasure-completed' &&
+    row.version === 1 &&
+    row.deleted_reader_id !== null &&
+    row.actor_realm === 'administrator' &&
+    isOpaqueIdentifier(row.actor_id) &&
+    row.subject_realm === 'redacted' &&
+    row.subject_id === '[redacted]' &&
+    row.result === 'success' &&
+    row.problem_code === null &&
+    isOpaqueIdentifier(row.request_id) &&
+    isPlainRecord(completionMetadata) &&
+    Object.keys(completionMetadata).length === 1 &&
+    completionMetadata.operationId === row.request_id;
+  const deletedReaderId =
+    row.deleted_reader_id !== null && isOpaqueIdentifier(row.deleted_reader_id)
+      ? row.deleted_reader_id
+      : null;
   const actor =
     row.actor_realm === 'administrator' && isOpaqueIdentifier(row.actor_id)
       ? { id: row.actor_id, realm: 'administrator' as const }
@@ -268,26 +300,35 @@ function projectEvent(row: AuditRow): AdminAuditEvent | null {
           row.actor_id === 'anonymous' &&
           row.type === 'administrator-invitation-attempt'
         ? { realm: 'anonymous' as const }
-        : null;
+        : row.actor_realm === 'reader' && row.actor_id === '[redacted]' && redacted
+          ? { realm: 'reader' as const }
+          : null;
   if (
     !ADMIN_AUDIT_EVENT_ALLOWLIST.some(
       (event) => event.version === row.version && event.type === row.type,
     ) ||
     !isOpaqueIdentifier(row.id) ||
     actor === null ||
-    !isOpaqueIdentifier(row.request_id) ||
+    (!isOpaqueIdentifier(row.request_id) && !redacted && !completion) ||
+    ((row.request_id === '[redacted]' || row.type === 'reader-erasure-completed') &&
+      !redacted &&
+      !completion) ||
     !/^[a-z][a-z0-9.-]{0,127}$/.test(row.type) ||
     !Number.isSafeInteger(row.version) ||
     !Number.isSafeInteger(row.occurred_at)
   ) {
     return null;
   }
-  if (row.subject_id !== null && !isOpaqueIdentifier(row.subject_id)) return null;
+  if (row.subject_id !== null && !isOpaqueIdentifier(row.subject_id) && !redacted && !completion)
+    return null;
   const subject: AdminAuditEvent['subject'] =
     row.subject_id !== null &&
     (row.subject_realm === 'reader' || row.subject_realm === 'administrator')
       ? { id: row.subject_id, realm: row.subject_realm }
       : null;
+  if (redacted || completion) {
+    if (row.subject_realm !== 'redacted' || row.subject_id !== '[redacted]') return null;
+  }
   const candidate: unknown = {
     id: row.id,
     version: row.version,
@@ -296,7 +337,8 @@ function projectEvent(row: AuditRow): AdminAuditEvent | null {
     actor,
     subject,
     result: row.result,
-    requestId: row.request_id,
+    requestId: redacted || completion ? null : row.request_id,
+    deletedReaderId,
     problemCode: safeProblemCode(row.problem_code),
     metadata: safeMetadata(row.type, row.metadata),
   };
@@ -311,51 +353,57 @@ async function fetchAuditRows(input: {
   readonly limit: number;
 }): Promise<AuditRow[]> {
   const conditions = [
-    "(actor_realm = 'administrator' OR (actor_realm = 'anonymous' AND actor_id = 'anonymous' AND type = 'administrator-invitation-attempt'))",
-    "result IN ('success', 'failure')",
+    "(event.actor_realm = 'administrator' OR (event.actor_realm = 'anonymous' AND event.actor_id = 'anonymous' AND event.type = 'administrator-invitation-attempt') OR (event.actor_realm = 'reader' AND event.actor_id = '[redacted]' AND event.request_id = '[redacted]') OR event.type = 'reader-erasure-completed')",
+    "event.result IN ('success', 'failure')",
     // These two fields form the cursor key. Keep them safe before encoding a
     // continuation; all other shape failures are handled by projectEvent and
     // skipped while scanning bounded raw chunks.
-    "typeof(id) = 'text' AND length(id) BETWEEN 1 AND 128 AND id NOT GLOB '*[^A-Za-z0-9_-]*'",
-    "typeof(occurred_at) = 'integer' AND occurred_at BETWEEN -8640000000000000 AND 8640000000000000",
-    `(${ADMIN_AUDIT_EVENT_ALLOWLIST.map(() => '(version = ? AND type = ?)').join(' OR ')})`,
+    "typeof(event.id) = 'text' AND length(event.id) BETWEEN 1 AND 128 AND event.id NOT GLOB '*[^A-Za-z0-9_-]*'",
+    "typeof(event.occurred_at) = 'integer' AND event.occurred_at BETWEEN -8640000000000000 AND 8640000000000000",
+    `(${ADMIN_AUDIT_EVENT_ALLOWLIST.map(() => '(event.version = ? AND event.type = ?)').join(' OR ')})`,
   ];
   const bindings: (string | number)[] = ADMIN_AUDIT_EVENT_ALLOWLIST.flatMap((event) => [
     event.version,
     event.type,
   ]);
   if (input.query.actorId !== undefined) {
-    conditions.push('actor_id = ?');
+    conditions.push('event.actor_id = ?');
     bindings.push(input.query.actorId);
   }
+  if (input.query.readerId !== undefined) {
+    conditions.push('reader_reference.reader_id = ?');
+    bindings.push(input.query.readerId);
+  }
   if (input.query.action !== undefined) {
-    conditions.push('type = ?');
+    conditions.push('event.type = ?');
     bindings.push(input.query.action);
   }
   if (input.query.result !== undefined) {
-    conditions.push('result = ?');
+    conditions.push('event.result = ?');
     bindings.push(input.query.result);
   }
   if (input.query.from !== undefined) {
-    conditions.push('occurred_at >= ?');
+    conditions.push('event.occurred_at >= ?');
     bindings.push(Date.parse(input.query.from));
   }
   if (input.query.to !== undefined) {
-    conditions.push('occurred_at <= ?');
+    conditions.push('event.occurred_at <= ?');
     bindings.push(Date.parse(input.query.to));
   }
   if (input.after !== undefined) {
-    conditions.push('(occurred_at < ? OR (occurred_at = ? AND id < ?))');
+    conditions.push('(event.occurred_at < ? OR (event.occurred_at = ? AND event.id < ?))');
     bindings.push(input.after.occurredAt, input.after.occurredAt, input.after.id);
   }
   bindings.push(input.limit);
   const result = await input.db
     .prepare(
-      `SELECT id, version, type, occurred_at, actor_realm, actor_id, subject_realm,
-              subject_id, result, request_id, problem_code, metadata
-       FROM identity_event
-       WHERE ${conditions.join(' AND ')}
-       ORDER BY occurred_at DESC, id DESC
+      `SELECT event.id, event.version, event.type, event.occurred_at, event.actor_realm, event.actor_id,
+              event.subject_realm, event.subject_id, event.result, event.request_id,
+              event.problem_code, event.metadata, reader_reference.reader_id AS deleted_reader_id
+        FROM identity_event AS event
+        LEFT JOIN reader_erasure_audit_reference AS reader_reference ON reader_reference.event_id = event.id
+        WHERE ${conditions.join(' AND ')}
+        ORDER BY event.occurred_at DESC, event.id DESC
        LIMIT ?`,
     )
     .bind(...bindings)

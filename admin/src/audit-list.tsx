@@ -21,6 +21,7 @@ const PAGE_SIZE = 25;
 
 interface AuditFilterDraft {
   readonly actorId: string;
+  readonly readerId: string;
   readonly action: string;
   readonly result: '' | 'success' | 'failure';
   readonly from: string;
@@ -31,6 +32,7 @@ type AppliedAuditFilters = Omit<AdminAuditEventsQuery, 'limit' | 'cursor'>;
 
 const EMPTY_FILTERS: AuditFilterDraft = {
   actorId: '',
+  readerId: '',
   action: '',
   result: '',
   from: '',
@@ -115,6 +117,7 @@ export function AuditList() {
   };
   const actorLabel = (actor: AdminAuditEvent['actor']): string => {
     if (actor.realm === 'anonymous') return 'Sistema público';
+    if (actor.realm === 'reader') return 'Reader (datos redactados)';
     if (actor.id === undefined) return 'Administrator sin identificador';
     return administratorLabel(actor.id);
   };
@@ -124,6 +127,7 @@ export function AuditList() {
     const to = toIsoDateTime(draft.to);
     setFilters({
       ...(draft.actorId.trim().length === 0 ? {} : { actorId: draft.actorId.trim() }),
+      ...(draft.readerId.trim().length === 0 ? {} : { readerId: draft.readerId.trim() }),
       ...(draft.action.trim().length === 0 ? {} : { action: draft.action.trim() }),
       ...(draft.result === '' ? {} : { result: draft.result }),
       ...(from === undefined ? {} : { from }),
@@ -140,6 +144,8 @@ export function AuditList() {
     if (subject.realm === 'administrator') return administratorLabel(subject.id);
     return `Reader (${subject.id})`;
   };
+  const eventActionLabel = (event: AdminAuditEvent): string =>
+    event.type === 'reader-erasure-completed' ? 'Eliminación completada' : event.type;
 
   return (
     <section className="space-y-6 py-4" aria-labelledby="audit-title">
@@ -163,6 +169,16 @@ export function AuditList() {
             maxLength={128}
             onChange={(event) => {
               setDraft((current) => ({ ...current, actorId: event.target.value }));
+            }}
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span>ID exacto de Reader eliminado</span>
+          <Input
+            value={draft.readerId}
+            maxLength={128}
+            onChange={(event) => {
+              setDraft((current) => ({ ...current, readerId: event.target.value }));
             }}
           />
         </label>
@@ -300,7 +316,7 @@ export function AuditList() {
                     </time>
                   </TableCell>
                   <TableCell className="whitespace-normal break-words p-2 text-xs sm:text-sm">
-                    <span className="font-medium">{event.type}</span>
+                    <span className="font-medium">{eventActionLabel(event)}</span>
                     <span className="block text-muted-foreground">v{String(event.version)}</span>
                   </TableCell>
                   <TableCell className="whitespace-normal break-all p-2 text-xs sm:text-sm">
@@ -314,7 +330,13 @@ export function AuditList() {
                     )}
                   </TableCell>
                   <TableCell className="whitespace-normal break-all p-2 text-xs sm:text-sm">
-                    {subjectLabel(event.subject)}
+                    {event.deletedReaderId !== null ? (
+                      <span>Cuenta eliminada ({event.deletedReaderId})</span>
+                    ) : event.actor.realm === 'reader' ? (
+                      'Reader (datos redactados)'
+                    ) : (
+                      subjectLabel(event.subject)
+                    )}
                   </TableCell>
                   <TableCell className="whitespace-normal break-words p-2 text-xs sm:text-sm">
                     <span
@@ -334,8 +356,18 @@ export function AuditList() {
                       </summary>
                       <dl className="mt-2 max-h-72 w-[min(18rem,calc(100vw-2rem))] overflow-auto rounded-md border bg-muted/40 p-3 text-xs sm:max-h-none sm:w-64">
                         <div>
-                          <dt className="font-medium">Request ID</dt>
-                          <dd className="break-all">{event.requestId}</dd>
+                          {event.requestId !== null ? (
+                            <div>
+                              <dt className="font-medium">Request ID</dt>
+                              <dd className="break-all">{event.requestId}</dd>
+                            </div>
+                          ) : null}
+                          {event.deletedReaderId !== null ? (
+                            <div className="mt-2">
+                              <dt className="font-medium">ID de cuenta eliminada</dt>
+                              <dd className="break-all">{event.deletedReaderId}</dd>
+                            </div>
+                          ) : null}
                         </div>
                         {event.problemCode !== null ? (
                           <div className="mt-2">

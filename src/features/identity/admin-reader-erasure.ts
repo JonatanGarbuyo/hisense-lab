@@ -306,6 +306,7 @@ export async function eraseReader(input: {
     if (heartbeat.isLost()) return { kind: 'reader-erasure-blocked' };
 
     const operationId = opaqueId();
+    const completionEventId = opaqueId();
     const now = Date.now();
     let relatedIdentifiers: string[];
     try {
@@ -378,6 +379,24 @@ export async function eraseReader(input: {
 
     statements.push(
       guarded(
+        `INSERT INTO reader_erasure_audit_reference (event_id, reader_id)
+         SELECT event.id, ?3 FROM identity_event AS event
+         WHERE ${receiptGuard} AND (
+           (event.actor_realm = 'reader' AND event.actor_id = ?4) OR
+           (event.subject_realm = 'reader' AND event.subject_id = ?4) OR
+           event.request_id IN (SELECT related.request_id FROM identity_event AS related WHERE
+             (related.actor_realm = 'reader' AND related.actor_id = ?4) OR
+             (related.subject_realm = 'reader' AND related.subject_id = ?4)) OR
+           ${sensitiveValues
+             .map(
+               (_, index) =>
+                 `(instr(COALESCE(event.metadata, ''), ?${String(index + 4)}) > 0 OR instr(event.request_id, ?${String(index + 4)}) > 0)`,
+             )
+             .join(' OR ')}
+         )`,
+        [reader.id, ...sensitiveValues],
+      ),
+      guarded(
         `UPDATE reader_deletion_request SET state = 'approved', decision_note = COALESCE(decision_note, ?3),
            revision = revision + CASE WHEN state = 'pending_review' THEN 1 ELSE 0 END,
            updated_by = ?2, updated_at = ?4
@@ -445,9 +464,14 @@ export async function eraseReader(input: {
         `INSERT INTO identity_event
            (id, version, type, occurred_at, actor_realm, actor_id, subject_realm, subject_id, result, request_id, problem_code, metadata)
          SELECT ?3, 1, 'reader-erasure-completed', ?4, 'administrator', ?2, 'redacted', '${READER_ACTOR_REDACTED}',
-                'success', ?5, NULL, json_object('operationId', ?1)
-         WHERE ${receiptGuard}`,
-        [opaqueId(), now, operationId],
+                 'success', ?5, NULL, json_object('operationId', ?1)
+          WHERE ${receiptGuard}`,
+        [completionEventId, now, operationId],
+      ),
+      guarded(
+        `INSERT INTO reader_erasure_audit_reference (event_id, reader_id)
+         SELECT ?3, ?4 WHERE ${receiptGuard}`,
+        [completionEventId, reader.id],
       ),
       guarded('DELETE FROM user WHERE id = ?3 AND ' + receiptGuard, [reader.id]),
     );

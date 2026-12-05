@@ -493,6 +493,7 @@ export async function adminAuditEvents(
   const search = new URLSearchParams({ limit: String(input.data.limit) });
   if (input.data.cursor !== undefined) search.set('cursor', input.data.cursor);
   if (input.data.actorId !== undefined) search.set('actorId', input.data.actorId);
+  if (input.data.readerId !== undefined) search.set('readerId', input.data.readerId);
   if (input.data.action !== undefined) search.set('action', input.data.action);
   if (input.data.result !== undefined) search.set('result', input.data.result);
   if (input.data.from !== undefined) search.set('from', input.data.from);

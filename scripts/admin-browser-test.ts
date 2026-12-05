@@ -1691,6 +1691,29 @@ export async function runAdminBrowserTest(): Promise<void> {
         'browser-anonymous-request', 'verification-invalid',
          '{"token":"anonymous-secret-token","email":"anonymous-secret@example.com"}')`,
     );
+    await sql(
+      `INSERT INTO identity_event
+       (id, version, type, occurred_at, actor_realm, actor_id, subject_realm, subject_id,
+        result, request_id, problem_code, metadata)
+       VALUES ('browser-erasure-history-356', 1, 'deletion-requested', ${String(auditOccurredAt + 2)},
+        'administrator', 'qa-disabled-admin', 'redacted', '[redacted]', 'success',
+        '[redacted]', NULL, NULL),
+       ('browser-erasure-complete-356', 1, 'reader-erasure-completed', ${String(auditOccurredAt + 3)},
+        'administrator', 'qa-disabled-admin', 'redacted', '[redacted]', 'success',
+        'private-receipt-operation-id', NULL, '{"operationId":"private-receipt-operation-id"}')`,
+    );
+    await sql(
+      `INSERT INTO reader_erasure_audit_reference (event_id, reader_id) VALUES
+       ('browser-erasure-history-356', 'browser-deleted-reader-356'),
+       ('browser-erasure-complete-356', 'browser-deleted-reader-356')`,
+    );
+    await sql(
+      `INSERT INTO identity_event
+       (id, version, type, occurred_at, actor_realm, actor_id, subject_realm, subject_id,
+        result, request_id, problem_code, metadata)
+       VALUES ('browser-old-redacted-356', 1, 'deletion-requested', ${String(auditOccurredAt + 4)},
+        'reader', '[redacted]', 'redacted', '[redacted]', 'success', '[redacted]', NULL, NULL)`,
+    );
     phase = 'Administrator verification and recovery actions';
     await page.goto(`${base}/admin/administrators/qa-disabled-admin`);
     await visible(page, 'Detalle de administrador');
@@ -2182,6 +2205,68 @@ export async function runAdminBrowserTest(): Promise<void> {
     ]) {
       assert(!auditText.includes(secret), 'Audit UI renders only the safe projection');
     }
+    phase = 'deleted Reader Audit exact-ID filter and safe receipt projection';
+    const deletedReaderFilter = page.getByRole('textbox', {
+      name: 'ID exacto de Reader eliminado',
+      exact: true,
+    });
+    await auditActorFilter.fill('');
+    await deletedReaderFilter.fill('browser-deleted-reader-356');
+    await page.getByRole('textbox', { name: 'Acción (tipo exacto)', exact: true }).fill('');
+    await page.getByRole('combobox', { name: 'Resultado', exact: true }).selectOption('');
+    await page.getByLabel('Desde', { exact: true }).fill('');
+    await page.getByLabel('Hasta', { exact: true }).fill('');
+    await page.getByRole('button', { name: 'Aplicar filtros', exact: true }).click();
+    const deletedReaderRows = page
+      .getByRole('table', { name: 'Eventos de auditoría', exact: true })
+      .getByRole('row');
+    const completionRow = deletedReaderRows.filter({ hasText: 'Eliminación completada' });
+    await completionRow
+      .getByText('Cuenta eliminada (browser-deleted-reader-356)', { exact: true })
+      .waitFor();
+    await deletedReaderRows
+      .filter({ hasText: 'deletion-requested' })
+      .getByText('Cuenta eliminada (browser-deleted-reader-356)', { exact: true })
+      .waitFor();
+    assert(
+      (await completionRow.locator('a').count()) === 0,
+      'deleted Reader Audit reference has no link to a nonexistent account detail',
+    );
+    await completionRow.getByText('Ver', { exact: true }).click();
+    assert(
+      !(await completionRow.innerText()).includes('[redacted]') &&
+        !(await completionRow.innerText()).includes('private-receipt-operation-id') &&
+        !(await completionRow.innerText()).includes('Request ID'),
+      'redaction sentinel and receipt correlation never appear as Request ID or details',
+    );
+    await deletedReaderFilter.fill('browser-deleted-reader-35');
+    const exactReaderFilterResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        response.url().includes('readerId=browser-deleted-reader-35'),
+    );
+    await page.getByRole('button', { name: 'Aplicar filtros', exact: true }).click();
+    const exactResponse = await exactReaderFilterResponse;
+    assert(exactResponse.status() === 200, 'exact deleted Reader filter returns successfully');
+    const exactPayload = (await exactResponse.json()) as { items: unknown[] };
+    assert(
+      exactPayload.items.length === 0,
+      'deleted Reader ID filter is exact, not a prefix search',
+    );
+    await page
+      .getByText('No hay eventos de auditoría para estos filtros.', { exact: true })
+      .waitFor();
+    await deletedReaderFilter.fill('');
+    const clearedReaderFilterResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        response.url().startsWith(`${base}/v1/admin/audit-events?`),
+    );
+    await page.getByRole('button', { name: 'Aplicar filtros', exact: true }).click();
+    assert(
+      (await clearedReaderFilterResponse).status() === 200,
+      'clearing deleted Reader filter restores the existing Audit view',
+    );
     phase = 'public/system audit event without an actor id';
     const anonymousActorLookups: string[] = [];
     const recordAnonymousLookup = (request: BrowserRequest) => {
@@ -2195,7 +2280,17 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page
       .getByRole('textbox', { name: 'Acción (tipo exacto)', exact: true })
       .fill('administrator-invitation-attempt');
+    const anonymousAuditResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        response.url().startsWith(`${base}/v1/admin/audit-events?`),
+    );
     await page.getByRole('button', { name: 'Aplicar filtros', exact: true }).click();
+    const anonymousResponse = await anonymousAuditResponse;
+    assert(
+      anonymousResponse.status() === 200,
+      `public event filter returns 200 (${String(anonymousResponse.status())}: ${await anonymousResponse.text()})`,
+    );
     const anonymousAuditRow = page
       .getByRole('table', { name: 'Eventos de auditoría', exact: true })
       .getByRole('row')
@@ -2260,6 +2355,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       subject: null,
       result: 'success',
       requestId: 'browser-cursor-request',
+      deletedReaderId: null,
       problemCode: null,
       metadata: null,
     };
@@ -3058,8 +3154,11 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByText('Correo sin verificar', { exact: true }).waitFor();
     await page.getByText('Estado de la cuenta', { exact: true }).first().waitFor();
     await page.getByText('Activo', { exact: true }).waitFor();
-    await page.getByText('Solicitud de eliminación', { exact: true }).waitFor();
-    await page.getByText('Sin solicitud activa', { exact: true }).waitFor();
+    assert(
+      (await page.getByText('Solicitud de eliminación', { exact: true }).count()) === 0 &&
+        (await page.getByText('Sin solicitud activa', { exact: true }).count()) === 0,
+      'Summary omits the deletion-request row when no request is active',
+    );
     await page.getByText('Acceso efectivo', { exact: true }).waitFor();
     await page.locator('dd').filter({ hasText: 'Permitido' }).waitFor();
     assert(
