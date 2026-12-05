@@ -27,7 +27,17 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ChevronDown, ChevronRight, House, List, Settings, Shell } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  House,
+  List,
+  ScrollText,
+  Settings,
+  Shell,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
 
 /**
  * Navigation sidebar displaying menu items, allowing users to navigate between different sections of the application.
@@ -188,7 +198,17 @@ export const ResourceMenuItem = ({
         }
         isActive={!!match}
       >
-        {resources[name].icon ? createElement(resources[name].icon) : <List />}
+        {name === "users" ? (
+          <Users data-admin-nav-icon="users" aria-hidden="true" />
+        ) : name === "administrators" ? (
+          <ShieldCheck data-admin-nav-icon="administrators" aria-hidden="true" />
+        ) : name === "audit" ? (
+          <ScrollText data-admin-nav-icon="audit" aria-hidden="true" />
+        ) : resources[name].icon ? (
+          createElement(resources[name].icon)
+        ) : (
+          <List />
+        )}
         {getResourceLabel(name, 2)}
       </SidebarMenuButton>
       {name === "users" ? (

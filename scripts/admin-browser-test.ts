@@ -1989,6 +1989,14 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.getByRole('link', { name: 'Auditoría administrativa', exact: true }).click();
     await visible(page, 'Auditoría administrativa');
+    const navigationIconEvidence = await page.evaluate<string[]>(`[
+      ...document.querySelectorAll('[data-admin-nav-icon]'),
+    ].map((icon) => icon.getAttribute('data-admin-nav-icon') ?? '')`);
+    assert(
+      ['users', 'administrators', 'audit'].every((icon) => navigationIconEvidence.includes(icon)) &&
+        new Set(navigationIconEvidence).size === navigationIconEvidence.length,
+      'Users, Administrators, and Audit navigation use distinct section icons',
+    );
     phase = 'global Administrative Audit filter controls';
     const auditActorFilter = page.getByRole('textbox', {
       name: 'Administrator actor ID',
@@ -2035,7 +2043,67 @@ export async function runAdminBrowserTest(): Promise<void> {
       'actor, action, result, and time filters select the fixture row',
     );
     phase = 'global Administrative Audit filtered request row';
-    await page.getByText('browser-audit-request', { exact: true }).waitFor();
+    const auditTable = page.getByRole('table', { name: 'Eventos de auditoría', exact: true });
+    await auditTable.waitFor();
+    const auditHeaders = await auditTable.getByRole('columnheader').allTextContents();
+    assert(
+      ['Fecha', 'Acción', 'Actor', 'Cuenta afectada', 'Resultado', 'Detalles'].every((header) =>
+        auditHeaders.some((value) => value.trim() === header),
+      ),
+      'audit rows expose the required compact summary columns',
+    );
+    const safeAuditRow = auditTable.getByRole('row').filter({ hasText: 'access-attempt' });
+    await safeAuditRow.getByText('qa-disabled-admin@example.com', { exact: true }).waitFor();
+    await safeAuditRow.getByText('Reader (opaque-reader-subject)', { exact: true }).waitFor();
+    await safeAuditRow.getByText('Fallo', { exact: true }).waitFor();
+    assert(
+      (await safeAuditRow.locator('details').getAttribute('open')) === null &&
+        !(await safeAuditRow.getByText('browser-audit-request', { exact: true }).isVisible()) &&
+        !(await safeAuditRow.getByText('changed: false', { exact: true }).isVisible()),
+      'request and safe metadata are hidden until row details are expanded',
+    );
+    const auditViewportBeforeNarrow = page.viewportSize()?.width ?? 1280;
+    await page.setViewportSize({ width: 360, height: 740 });
+    const auditNarrowLayout = await page.evaluate<{
+      viewport: number;
+      document: number;
+      table: number;
+    }>(`(() => ({
+      viewport: window.innerWidth,
+      document: document.documentElement.scrollWidth,
+      table: document.querySelector('[aria-label="Eventos de auditoría"]')?.getBoundingClientRect().width ?? 0,
+    }))()`);
+    assert(
+      auditNarrowLayout.document <= auditNarrowLayout.viewport &&
+        auditNarrowLayout.table <= auditNarrowLayout.viewport,
+      `compact audit table fits the narrow viewport (${JSON.stringify(auditNarrowLayout)})`,
+    );
+    const auditDetailsDisclosure = safeAuditRow.getByText('Ver', { exact: true });
+    await auditDetailsDisclosure.focus();
+    await page.keyboard.press('Enter');
+    await safeAuditRow.getByText('browser-audit-request', { exact: true }).waitFor();
+    await safeAuditRow.getByText('changed: false', { exact: true }).waitFor();
+    assert(
+      !(await safeAuditRow.innerText()).includes('browser-secret-token') &&
+        !(await safeAuditRow.innerText()).includes('browser-secret@example.com'),
+      'expanding metadata preserves the Event Ledger safe projection',
+    );
+    assert(
+      (await safeAuditRow.locator('details').getAttribute('open')) !== null,
+      'keyboard activation expands audit metadata on demand',
+    );
+    const expandedAuditDocumentWidth = await page.evaluate<number>(
+      'document.documentElement.scrollWidth',
+    );
+    assert(
+      expandedAuditDocumentWidth <= (page.viewportSize()?.width ?? 0),
+      `expanded audit details fit the narrow viewport (${String(expandedAuditDocumentWidth)}px)`,
+    );
+    await page.keyboard.press('Enter');
+    await safeAuditRow
+      .getByText('browser-audit-request', { exact: true })
+      .waitFor({ state: 'hidden' });
+    await page.setViewportSize({ width: auditViewportBeforeNarrow, height: 800 });
     await page.unroute('**/v1/admin/audit-events*');
     phase = 'global Administrative Audit actor lookup';
     await page.getByText('qa-disabled-admin@example.com', { exact: true }).waitFor();
@@ -2062,7 +2130,19 @@ export async function runAdminBrowserTest(): Promise<void> {
       .getByRole('textbox', { name: 'Acción (tipo exacto)', exact: true })
       .fill('administrator-invitation-attempt');
     await page.getByRole('button', { name: 'Aplicar filtros', exact: true }).click();
-    await page.getByText('browser-anonymous-request', { exact: true }).waitFor();
+    const anonymousAuditRow = page
+      .getByRole('table', { name: 'Eventos de auditoría', exact: true })
+      .getByRole('row')
+      .filter({ hasText: 'administrator-invitation-attempt' });
+    await anonymousAuditRow.getByText('Sistema público', { exact: false }).waitFor();
+    assert(
+      !(await anonymousAuditRow
+        .getByText('browser-anonymous-request', { exact: true })
+        .isVisible()),
+      'anonymous event request id stays hidden in the compact row',
+    );
+    await anonymousAuditRow.getByText('Ver', { exact: true }).click();
+    await anonymousAuditRow.getByText('browser-anonymous-request', { exact: true }).waitFor();
     await page.getByText('Sistema público', { exact: false }).first().waitFor();
     const anonymousAuditText = await page.locator('body').innerText();
     assert(
@@ -2141,7 +2221,16 @@ export async function runAdminBrowserTest(): Promise<void> {
       )
       .waitFor();
     await page.getByRole('button', { name: 'Cargar más', exact: true }).click();
-    await page.getByText('browser-cursor-request', { exact: true }).waitFor();
+    const cursorAuditRow = page
+      .getByRole('table', { name: 'Eventos de auditoría', exact: true })
+      .getByRole('row')
+      .filter({ hasText: 'access-attempt' });
+    assert(
+      !(await cursorAuditRow.getByText('browser-cursor-request', { exact: true }).isVisible()),
+      'cursor page metadata is not shown in the compact row by default',
+    );
+    await cursorAuditRow.getByText('Ver', { exact: true }).click();
+    await cursorAuditRow.getByText('browser-cursor-request', { exact: true }).waitFor();
     await page.unroute('**/v1/admin/audit-events*');
 
     await page.route('**/v1/admin/audit-events*', async (route) => {
