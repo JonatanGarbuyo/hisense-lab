@@ -218,6 +218,13 @@
       "when": 1796407238325,
       "tag": "0030_normalize_google_reader_timestamps",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1796487386074,
+      "tag": "0031_reader_erasure_receipt",
+      "breakpoints": true
     }
   ]
 }

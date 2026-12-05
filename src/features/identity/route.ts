@@ -53,6 +53,8 @@ import {
   AdminReaderDeletionRequestSchema,
   AdminReaderDeletionRequestStatusSchema,
   AdminReaderDeletionRequestTransitionSchema,
+  AdminReaderErasureRequestSchema,
+  AdminReaderErasureReceiptSchema,
   AdminReaderSocialIdentityParamsSchema,
   AdminReaderSocialIdentityUnlinkSchema,
   AuthConfigSchema,
@@ -265,6 +267,13 @@ const adminReaderDeletionTransitionHeaders = z
     'idempotency-key': z.string().min(1).max(128).optional(),
   })
   .openapi('AdminReaderDeletionTransitionHeaders');
+
+const adminReaderErasureHeaders = z
+  .object({
+    'if-match': z.string().min(1).max(128).optional(),
+    'idempotency-key': z.string().min(1).max(128).optional(),
+  })
+  .openapi('AdminReaderErasureHeaders');
 
 const adminReaderCommandResponses = {
   400: {
@@ -1761,6 +1770,28 @@ export const adminReaderDeletionRequestStatusRoute = createRoute({
         'The deletion request transitioned or the current same-state result was replayed.',
     },
     ...adminReaderDeletionRequestResponses,
+  },
+});
+
+export const adminReaderErasureRoute = createRoute({
+  method: 'post',
+  path: '/admin/users/{userId}/deletion-requests/{requestId}/erase',
+  operationId: 'eraseAdminReader',
+  summary: 'Approve and erase a Reader or erase an already-approved Reader',
+  description:
+    'Synchronously erases a suspended Reader with no Account Photo or pending cleanup. One confirmation handles pending approval or an already-approved request. The D1 transaction records only a detached minimum receipt; production and any uncertain object inventory are blocked.',
+  tags: ['admin'],
+  request: {
+    params: AdminReaderDeletionRequestParamsSchema,
+    headers: adminReaderErasureHeaders,
+    body: { content: { 'application/json': { schema: AdminReaderErasureRequestSchema } } },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: AdminReaderErasureReceiptSchema } },
+      description: 'The Reader was erased and detached completion evidence committed.',
+    },
+    ...adminReaderCommandResponses,
   },
 });
 

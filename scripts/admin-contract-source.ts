@@ -47,6 +47,8 @@ export {
   AdminReaderDeletionRequestCreateSchema,
   AdminReaderDeletionRequestParamsSchema,
   AdminReaderDeletionRequestStatusSchema,
+  AdminReaderErasureRequestSchema,
+  AdminReaderErasureReceiptSchema,
   AdminReaderSocialIdentityParamsSchema,
   AdminReaderSocialIdentityUnlinkSchema,
   AdminReaderSessionSchema,

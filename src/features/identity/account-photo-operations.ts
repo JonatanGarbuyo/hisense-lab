@@ -84,7 +84,7 @@ interface PhotoSession {
   readonly image: string | null;
 }
 
-interface PhotoLock {
+export interface PhotoLock {
   readonly userId: string;
   readonly token: string;
 }
@@ -312,7 +312,9 @@ async function accountSession(
   }
 }
 
-async function acquirePhotoLock(
+// Insert-only by design: an expired lease may still have an R2 operation in
+// flight, so no caller may take over an existing row.
+export async function acquirePhotoLock(
   db: D1Database,
   userId: string,
   leaseMs = PHOTO_LOCK_TTL_MS,
@@ -321,14 +323,18 @@ async function acquirePhotoLock(
   const now = Date.now();
   const result = await db
     .prepare(
-      'INSERT INTO "user_photo_lock" (user_id, lock_token, expires_at) VALUES (?1, ?2, ?3) ON CONFLICT(user_id) DO UPDATE SET lock_token = excluded.lock_token, expires_at = excluded.expires_at WHERE "user_photo_lock".expires_at <= ?4',
+      'INSERT INTO "user_photo_lock" (user_id, lock_token, expires_at) VALUES (?1, ?2, ?3) ON CONFLICT(user_id) DO NOTHING',
     )
-    .bind(userId, token, now + leaseMs, now)
+    .bind(userId, token, now + leaseMs)
     .run();
   return result.meta.changes === 1 ? { userId, token } : null;
 }
 
-async function renewPhotoLock(db: D1Database, lock: PhotoLock, leaseMs: number): Promise<boolean> {
+export async function renewPhotoLock(
+  db: D1Database,
+  lock: PhotoLock,
+  leaseMs: number,
+): Promise<boolean> {
   const now = Date.now();
   const result = await db
     .prepare(
@@ -388,7 +394,7 @@ function startPhotoLockHeartbeat(
   };
 }
 
-async function releasePhotoLock(db: D1Database, lock: PhotoLock): Promise<void> {
+export async function releasePhotoLock(db: D1Database, lock: PhotoLock): Promise<void> {
   await db
     .prepare('DELETE FROM "user_photo_lock" WHERE user_id = ?1 AND lock_token = ?2')
     .bind(lock.userId, lock.token)

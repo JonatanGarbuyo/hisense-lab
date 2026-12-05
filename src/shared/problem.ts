@@ -55,7 +55,9 @@ export type ProblemCode =
   | 'active-deletion-request'
   | 'deletion-request-not-found'
   | 'password-policy-invalid'
-  | 'google-login-disabled';
+  | 'google-login-disabled'
+  | 'reader-erasure-blocked'
+  | 'production-operation-disabled';
 
 export interface CreateProblemInput<TCode extends string = ProblemCode> {
   status: number;

@@ -298,7 +298,7 @@ describe('Account Photo HTTP boundary', () => {
     expect((await request(details.image)).status).toBe(401);
   });
 
-  it('fences an upload reference commit after another lease owner commits a newer photo', async () => {
+  it('does not let an upload take over an expired photo fence', async () => {
     const cookie = await signedInUser();
     expect((await upload(cookie, VALID_JPEG)).status).toBe(204);
     let takeoverResponse: Response | undefined;
@@ -326,8 +326,7 @@ describe('Account Photo HTTP boundary', () => {
       beforePhotoReferenceWrite = undefined;
     }
 
-    expect(takeoverResponse?.status).toBe(204);
-    expect(takeoverResponse?.headers.get('set-cookie')).toBeNull();
+    expect(takeoverResponse?.status).toBe(409);
     expect(staleResponse.status).toBe(409);
     const details = (await (await request('/v1/account-details', { cookie })).json()) as {
       image: string;
@@ -335,8 +334,8 @@ describe('Account Photo HTTP boundary', () => {
     expect(details.image).toMatch(/^\/v1\/account-photo\//);
     const currentPhoto = await request(details.image, { cookie });
     expect(currentPhoto.status).toBe(200);
-    expect(currentPhoto.headers.get('content-type')).toBe('image/webp');
-    expect(new Uint8Array(await currentPhoto.arrayBuffer())).toEqual(VALID_WEBP);
+    expect(currentPhoto.headers.get('content-type')).toBe('image/jpeg');
+    expect(new Uint8Array(await currentPhoto.arrayBuffer())).toEqual(VALID_JPEG);
   });
 
   it('rejects unsupported, mismatched, spoofed, and oversized file content without changing the current photo', async () => {
@@ -795,7 +794,7 @@ describe('Account Photo HTTP boundary', () => {
     expect((await request(details.image, { cookie })).status).toBe(404);
   });
 
-  it('recovers interrupted R2 intents, respects live upload locks, and reconciles an already referenced photo', async () => {
+  it('recovers interrupted R2 intents, respects photo fences, and reconciles an already referenced photo', async () => {
     const cookie = await signedInUser();
     const { id: userId } = (await (await request('/v1/me', { cookie })).json()) as { id: string };
     const createdAt = Date.now() - 61 * 60 * 1000;
@@ -881,8 +880,8 @@ describe('Account Photo HTTP boundary', () => {
       },
       env: { FILES: filesWithIntentProbe },
     });
-    expect(finalUpload.status).toBe(204);
-    expect(intentVisibleBeforeR2Put).toBe(true);
+    expect(finalUpload.status).toBe(409);
+    expect(intentVisibleBeforeR2Put).toBe(false);
   });
 
   it('renews the upload fence while R2 is blocked beyond its initial lease', async () => {
