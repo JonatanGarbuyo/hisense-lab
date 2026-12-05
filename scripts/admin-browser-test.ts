@@ -4828,8 +4828,8 @@ export async function runAdminBrowserTest(): Promise<void> {
     phase = 'deletion snapshot after reload';
     await page.getByText('Acceso previo (snapshot): Activo', { exact: true }).waitFor();
     assert(
-      await page.getByRole('button', { name: 'Aprobar solicitud', exact: true }).isDisabled(),
-      'approval requires a non-empty note',
+      await page.getByRole('button', { name: 'Aprobar y eliminar', exact: true }).isEnabled(),
+      'pending review exposes one approval-and-erasure confirmation',
     );
     phase = 'deletion access control blocking';
     const accessPage = await page.context().newPage();
@@ -4866,10 +4866,15 @@ export async function runAdminBrowserTest(): Promise<void> {
     await selectTab(page, 'Ciclo de vida');
     phase = 'deletion decision note and transition';
     await page
-      .getByLabel('Nota (obligatoria para aprobar o rechazar)', { exact: true })
+      .getByLabel('Nota (obligatoria para rechazar; opcional para eliminar)', { exact: true })
       .fill(deletionNote);
-    await page.getByRole('button', { name: 'Aprobar solicitud', exact: true }).click();
-    await page.getByRole('alertdialog', { name: 'Confirmar acción' }).waitFor();
+    await page.getByRole('button', { name: 'Aprobar y eliminar', exact: true }).click();
+    const eraseConfirmation = page.getByRole('alertdialog', { name: 'Confirmar acción' });
+    await eraseConfirmation.waitFor();
+    assert(
+      (await eraseConfirmation.innerText()).includes('Esta acción es irreversible.'),
+      'erasure dialog explicitly warns about irreversible account deletion',
+    );
     await page.getByRole('button', { name: 'Volver', exact: true }).click();
     const decisionRequest = page.waitForRequest(
       (request) =>

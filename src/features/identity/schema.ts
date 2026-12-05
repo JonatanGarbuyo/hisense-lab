@@ -290,6 +290,27 @@ export const readerAccessState = sqliteTable('reader_access_state', {
   updatedAt: integer('updated_at').notNull(),
 });
 
+// Detached minimum evidence for a completed Reader erasure. It deliberately
+// contains no Reader ID, deletion-request ID, email, provider subject or notes.
+export const readerErasureReceipt = sqliteTable(
+  'reader_erasure_receipt',
+  {
+    operationId: text('operation_id').primaryKey(),
+    administratorId: text('administrator_id').notNull(),
+    idempotencyKeyDigest: text('idempotency_key_digest').notNull(),
+    commandDigest: text('command_digest').notNull(),
+    completedAt: integer('completed_at').notNull(),
+    result: text('result').notNull(),
+  },
+  (table) => [
+    uniqueIndex('reader_erasure_receipt_actor_key_idx').on(
+      table.administratorId,
+      table.idempotencyKeyDigest,
+    ),
+    check('reader_erasure_receipt_result_check', sql`${table.result} = 'completed'`),
+  ],
+);
+
 export const readerGoogleLoginAttempt = sqliteTable(
   'reader_google_login_attempt',
   {

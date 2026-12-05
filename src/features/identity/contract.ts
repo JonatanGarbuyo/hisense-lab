@@ -1264,6 +1264,20 @@ export const AdminReaderDeletionRequestTransitionSchema = z
   .strict()
   .openapi('AdminReaderDeletionRequestTransition');
 
+export const AdminReaderErasureRequestSchema = z
+  .object({ note: AdminReaderDeletionNoteSchema.optional() })
+  .strict()
+  .openapi('AdminReaderErasureRequest');
+
+export const AdminReaderErasureReceiptSchema = z
+  .object({
+    operationId: z.uuid(),
+    completedAt: z.iso.datetime(),
+    result: z.literal('completed'),
+  })
+  .strict()
+  .openapi('AdminReaderErasureReceipt');
+
 export const AdminAdministratorMessageRequestSchema = z
   .object({})
   .strict()
@@ -1459,6 +1473,8 @@ export type AdminReaderDeletionRequest = z.infer<typeof AdminReaderDeletionReque
 export type AdminReaderDeletionRequestTransition = z.infer<
   typeof AdminReaderDeletionRequestTransitionSchema
 >;
+export type AdminReaderErasureRequest = z.infer<typeof AdminReaderErasureRequestSchema>;
+export type AdminReaderErasureReceipt = z.infer<typeof AdminReaderErasureReceiptSchema>;
 export type AdminUserList = z.infer<typeof AdminUserListSchema>;
 export type AdminUserListQuery = z.infer<typeof AdminUserListQuerySchema>;
 export type AdminUserDetailParams = z.infer<typeof AdminUserDetailParamsSchema>;

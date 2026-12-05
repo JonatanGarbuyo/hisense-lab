@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { AdminReaderDetail } from './generated/contracts.js';
 import {
   adminCreateReaderDeletionRequest,
+  adminEraseReader,
   adminTransitionReaderDeletionRequest,
   ApiError,
 } from './api.js';
@@ -32,11 +33,20 @@ type PendingDeletionCommand =
       workflowRevision: number;
       transition: DeletionTransition;
       body: Readonly<{ state: DeletionTransition; note?: string }>;
+    }>
+  | Readonly<{
+      operation: 'erase';
+      requestId: string;
+      readerId: string;
+      idempotencyKey: string;
+      workflowRevision: number;
+      body: Readonly<{ note?: string }>;
     }>;
 
 type Confirmation =
   | Readonly<{ operation: 'create' }>
-  | Readonly<{ operation: 'transition'; transition: DeletionTransition; label: string }>;
+  | Readonly<{ operation: 'transition'; transition: DeletionTransition; label: string }>
+  | Readonly<{ operation: 'erase'; label: string }>;
 
 function freezeCommand(command: PendingDeletionCommand): PendingDeletionCommand {
   Object.freeze(command.body);
@@ -68,6 +78,15 @@ export function DeletionRequestActions({
         command.body.note,
       );
     }
+    if (command.operation === 'erase') {
+      return adminEraseReader(
+        command.readerId,
+        command.requestId,
+        command.workflowRevision,
+        command.idempotencyKey,
+        command.body.note,
+      );
+    }
     return adminTransitionReaderDeletionRequest(
       command.readerId,
       command.requestId,
@@ -86,6 +105,10 @@ export function DeletionRequestActions({
       setPendingCommand(null);
       setConfirmation(null);
       setNote('');
+      if (command.operation === 'erase') {
+        setStatus('El Reader se eliminó definitivamente.');
+        return;
+      }
       try {
         await refresh();
         setStatus('La solicitud se actualizó.');
@@ -154,6 +177,20 @@ export function DeletionRequestActions({
           body,
         }),
       );
+      return;
+    }
+    if (confirmation?.operation === 'erase' && workflow !== undefined) {
+      const body = Object.freeze(note.trim().length > 0 ? { note: note.trim() } : {});
+      void run(
+        freezeCommand({
+          operation: 'erase',
+          requestId: workflow.id,
+          readerId: record.id,
+          idempotencyKey: crypto.randomUUID(),
+          workflowRevision: workflow.revision,
+          body,
+        }),
+      );
     }
   };
 
@@ -211,9 +248,9 @@ export function DeletionRequestActions({
           </p>
           <label className="block space-y-1" htmlFor="deletion-decision-note">
             <span>
-              {pendingCommand?.operation === 'transition'
+              {pendingCommand?.operation === 'transition' || pendingCommand?.operation === 'erase'
                 ? 'Nota borrador (la repetición usa la nota capturada)'
-                : 'Nota (obligatoria para aprobar o rechazar)'}
+                : 'Nota (obligatoria para rechazar; opcional para eliminar)'}
             </span>
             <Textarea
               id="deletion-decision-note"
@@ -224,21 +261,24 @@ export function DeletionRequestActions({
               }}
             />
           </label>
-          {pendingCommand?.operation === 'transition' ? (
+          {pendingCommand?.operation === 'transition' || pendingCommand?.operation === 'erase' ? (
             <p role="status">
-              Reintento congelado: {pendingCommand.transition}; revisión{' '}
+              Reintento congelado: {pendingCommand.operation}; revisión{' '}
               {pendingCommand.workflowRevision}.
             </p>
           ) : null}
           {workflow.state === 'pending_review' ? (
             <div className="flex flex-wrap gap-2">
               <Button
-                disabled={busy || pendingCommand !== null || note.trim().length === 0}
+                disabled={busy || pendingCommand !== null}
                 onClick={() => {
-                  requestTransition('approved', 'aprobar la solicitud de eliminación');
+                  setConfirmation({
+                    operation: 'erase',
+                    label: 'aprobar y eliminar definitivamente',
+                  });
                 }}
               >
-                Aprobar solicitud
+                Aprobar y eliminar
               </Button>
               <Button
                 variant="outline"
@@ -260,15 +300,25 @@ export function DeletionRequestActions({
               </Button>
             </div>
           ) : (
-            <Button
-              variant="outline"
-              disabled={busy || pendingCommand !== null}
-              onClick={() => {
-                requestTransition('cancelled', 'cancelar la aprobación');
-              }}
-            >
-              Cancelar aprobación
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                disabled={busy || pendingCommand !== null}
+                onClick={() => {
+                  setConfirmation({ operation: 'erase', label: 'eliminar definitivamente' });
+                }}
+              >
+                Eliminar definitivamente
+              </Button>
+              <Button
+                variant="outline"
+                disabled={busy || pendingCommand !== null}
+                onClick={() => {
+                  requestTransition('cancelled', 'cancelar la aprobación');
+                }}
+              >
+                Cancelar aprobación
+              </Button>
+            </div>
           )}
         </>
       )}
@@ -289,7 +339,7 @@ export function DeletionRequestActions({
               ? `Repetir la acción ${pendingCommand.operation} con la nota, revisión y clave originales.`
               : confirmation.operation === 'create'
                 ? '¿Confirmas crear una solicitud de eliminación y suspender el acceso del Reader?'
-                : `¿Confirmas ${confirmation.label}?`}
+                : `¿Confirmas ${confirmation.label}?${confirmation.operation === 'erase' ? ' Esta acción es irreversible.' : ''}`}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button autoFocus disabled={busy} onClick={confirm}>

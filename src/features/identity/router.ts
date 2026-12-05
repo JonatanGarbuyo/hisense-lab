@@ -71,6 +71,7 @@ import {
 import { createAccountDetailsOperations } from './account-details-operations.js';
 import type { AccountDetailsUpdateOutcome } from './account-details-operations.js';
 import { createAccountPhotoOperations } from './account-photo-operations.js';
+import { eraseReader, type ReaderErasureFailure } from './admin-reader-erasure.js';
 import type {
   AccountPhotoLockTiming,
   AccountPhotoReferenceWriter,
@@ -96,6 +97,7 @@ import type {
   AdminReaderMessageRequest,
 } from './contract.js';
 import { AdminReaderDeletionRequestStatusSchema } from './contract.js';
+import { readEffectiveEnvironment } from '../../config/index.js';
 import { createIdentityRuntime } from './identity-runtime.js';
 import type { IdentityRuntime } from './identity-runtime.js';
 import { resolveAuthSecret } from './secret.js';
@@ -169,6 +171,7 @@ import {
   adminReaderDeletionRequestRoute,
   adminReaderDeletionInboxRoute,
   adminReaderDeletionRequestStatusRoute,
+  adminReaderErasureRoute,
   adminUserAccountDetailsRoute,
   adminUsersRoute,
   adminVerifyEmailRoute,
@@ -417,6 +420,38 @@ function readerDeletionRequestProblem(c: IdentityContext, outcome: ReaderDeletio
       return problem(c, 409, 'invalid-transition', 'Invalid deletion-request transition');
     case 'idempotency-key-reused':
       return problem(c, 409, 'idempotency-key-reused', 'Idempotency key reused');
+    case 'internal-error':
+      return problem(c, 500, 'internal-error', 'Internal Server Error');
+  }
+}
+
+function readerErasureProblem(c: IdentityContext, outcome: ReaderErasureFailure) {
+  switch (outcome.kind) {
+    case 'forbidden':
+      return problem(c, 403, 'forbidden', 'Forbidden', 'Administrator access is required.');
+    case 'administrator-disabled':
+      return problem(c, 403, 'administrator-disabled', 'Administrator disabled');
+    case 'production-operation-disabled':
+      return problem(
+        c,
+        403,
+        'production-operation-disabled',
+        'Reader erasure is disabled in production',
+      );
+    case 'reader-not-found':
+      return problem(c, 404, 'reader-not-found', 'Reader not found');
+    case 'deletion-request-not-found':
+      return problem(c, 404, 'deletion-request-not-found', 'Deletion request not found');
+    case 'precondition-required':
+      return problem(c, 428, 'precondition-required', 'Precondition Required');
+    case 'stale-revision':
+      return problem(c, 412, 'stale-revision', 'Precondition Failed');
+    case 'idempotency-key-reused':
+      return problem(c, 409, 'idempotency-key-reused', 'Idempotency key reused');
+    case 'invalid-transition':
+      return problem(c, 409, 'invalid-transition', 'Invalid deletion-request transition');
+    case 'reader-erasure-blocked':
+      return problem(c, 409, 'reader-erasure-blocked', 'Reader erasure is blocked');
     case 'internal-error':
       return problem(c, 500, 'internal-error', 'Internal Server Error');
   }
@@ -2774,6 +2809,40 @@ export function createIdentityRouter(options: IdentityRouterOptions = {}) {
     });
     if (outcome.kind !== 'success') return readerDeletionRequestProblem(c, outcome) as never;
     c.header('ETag', `"${String(outcome.value.revision)}"`);
+    return c.json(outcome.value, 200);
+  });
+
+  router.openapi(adminReaderErasureRoute, async (c) => {
+    const runtime = requestIdentityRuntime(c, override);
+    c.header('Cache-Control', 'private, no-store');
+    const rejected = guardCookieMutation(c, runtime, 'private, no-store');
+    if (rejected !== null) return rejected as never;
+    const session = await runtime.resolveAdministratorSessionContext(
+      c.req.raw.headers,
+      c.get('requestId'),
+    );
+    if (session === null) return administratorSessionProblem(c) as never;
+    const params = c.req.valid('param');
+    let environment: string;
+    try {
+      environment = readEffectiveEnvironment(c.env);
+    } catch {
+      environment = 'production';
+    }
+    const outcome = await eraseReader({
+      db: c.env.DB,
+      files: c.env.FILES,
+      environment,
+      runtime,
+      administratorId: session.administrator.id,
+      readerId: params.userId,
+      requestId: params.requestId,
+      headers: c.req.raw.headers,
+      ifMatch: c.req.header('if-match'),
+      idempotencyKey: c.req.header('idempotency-key'),
+      note: c.req.valid('json').note,
+    });
+    if (outcome.kind !== 'success') return readerErasureProblem(c, outcome) as never;
     return c.json(outcome.value, 200);
   });
 

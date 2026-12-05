@@ -163,6 +163,7 @@ export type AdminReaderEmailChangeMessage = components['schemas']['AdminReaderEm
 export type AdminReaderDeletionRequest = components['schemas']['AdminReaderDeletionRequest'];
 export type AdminReaderDeletionInbox = components['schemas']['AdminReaderDeletionInbox'];
 export type AdminReaderDeletionRequestTransition = components['schemas']['AdminReaderDeletionRequestTransition'];
+export type AdminReaderErasureReceipt = components['schemas']['AdminReaderErasureReceipt'];
 export type AdminReaderAccessRequest = components['schemas']['AdminReaderAccessRequest'];
 export type AdminReaderAccessResult = components['schemas']['AdminReaderAccessResult'];
 export type AdminReaderSocialIdentityUnlink = components['schemas']['AdminReaderSocialIdentityUnlink'];
@@ -275,6 +276,8 @@ export declare const AdminReaderDeletionInboxSchema: ZodType<AdminReaderDeletion
 export declare const AdminReaderDeletionRequestTransitionSchema: ZodType<AdminReaderDeletionRequestTransition>;
 export declare const AdminReaderDeletionRequestCreateSchema: ZodType<components['schemas']['AdminReaderDeletionRequestCreate']>;
 export declare const AdminReaderDeletionRequestStatusSchema: ZodType<components['schemas']['AdminReaderDeletionRequestStatus']>;
+export declare const AdminReaderErasureRequestSchema: ZodType<components['schemas']['AdminReaderErasureRequest']>;
+export declare const AdminReaderErasureReceiptSchema: ZodType<AdminReaderErasureReceipt>;
 export declare const AdminReaderDeletionRequestParamsSchema: ZodType<AdminReaderDeletionRequestParams>;
 export declare const AdminReaderAccessRequestSchema: ZodType<AdminReaderAccessRequest>;
 export declare const AdminReaderAccessResultSchema: ZodType<AdminReaderAccessResult>;

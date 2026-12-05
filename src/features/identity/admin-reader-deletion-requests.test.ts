@@ -1,19 +1,28 @@
 import { applyD1Migrations, env } from 'cloudflare:test';
 import type { D1Migration } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { R2Bucket } from '@cloudflare/workers-types';
 import { createApp } from '../../app.js';
 import type { Env } from '../../env.js';
 import { InMemoryAuthMailer } from './mailer.js';
+import { eraseReader } from './admin-reader-erasure.js';
+import { createIdentityRuntime } from './identity-runtime.js';
 
-const workerEnv = env;
+const workerEnv = env as typeof env & { readonly FILES: R2Bucket };
 const migrations = env.TEST_MIGRATIONS as D1Migration[];
 const mailer = new InMemoryAuthMailer();
 const app = createApp({ authMailer: mailer });
 
-function testEnv(db: Env['DB'] = workerEnv.DB): Env {
+function testEnv(
+  db: Env['DB'] = workerEnv.DB,
+  environment = 'test',
+  files: R2Bucket = workerEnv.FILES,
+): Env {
   return {
     DB: db,
-    ENVIRONMENT: 'test',
+    FILES: files,
+    ENVIRONMENT: environment,
+    BETTER_AUTH_SECRET: 'synthetic-reader-erasure-test-secret',
     AUTH_REGISTRATION_ENABLED: 'true',
     AUTH_EMAIL_PASSWORD_ENABLED: 'true',
     AUTH_REQUIRE_EMAIL_VERIFICATION: 'true',
@@ -154,6 +163,7 @@ async function createDeletionRequest(input: {
   readonly accountRevision: number;
   readonly key: string;
   readonly note?: string;
+  readonly files?: R2Bucket;
 }): Promise<Response> {
   return request(`/v1/admin/users/${input.readerId}/deletion-requests`, 'POST', {
     cookie: input.cookie,
@@ -188,16 +198,54 @@ async function transitionDeletionRequest(input: {
   );
 }
 
+async function eraseDeletionRequest(input: {
+  readonly readerId: string;
+  readonly requestId: string;
+  readonly cookie: string;
+  readonly revision: number;
+  readonly key: string;
+  readonly note?: string;
+  readonly files?: R2Bucket;
+}): Promise<Response> {
+  const body = input.note === undefined ? {} : { note: input.note };
+  return app.request(
+    `/v1/admin/users/${input.readerId}/deletion-requests/${input.requestId}/erase`,
+    {
+      method: 'POST',
+      headers: {
+        cookie: input.cookie,
+        'content-type': 'application/json',
+        'if-match': `"${String(input.revision)}"`,
+        'idempotency-key': input.key,
+      },
+      body: JSON.stringify(body),
+    },
+    testEnv(workerEnv.DB, 'test', input.files ?? workerEnv.FILES),
+  );
+}
+
 beforeAll(async () => {
   await applyD1Migrations(workerEnv.DB, migrations);
 });
 
 beforeEach(async () => {
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await workerEnv.FILES.list({
+      prefix: 'account-photos/',
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    if (page.objects.length > 0) await workerEnv.FILES.delete(page.objects.map(({ key }) => key));
+    if (!page.truncated) break;
+    cursor = page.cursor;
+  }
   await workerEnv.DB.batch([
+    workerEnv.DB.prepare('DELETE FROM reader_erasure_receipt'),
     workerEnv.DB.prepare('DELETE FROM reader_deletion_request'),
     workerEnv.DB.prepare('DELETE FROM identity_event'),
     workerEnv.DB.prepare('DELETE FROM admin_idempotency_record'),
     workerEnv.DB.prepare('DELETE FROM reader_access_state'),
+    workerEnv.DB.prepare('DELETE FROM user_photo_cleanup'),
     workerEnv.DB.prepare('DELETE FROM admin_session'),
     workerEnv.DB.prepare('DELETE FROM admin_account'),
     workerEnv.DB.prepare('DELETE FROM admin_verification'),
@@ -1459,5 +1507,517 @@ describe('Reader deletion-request HTTP workflow', () => {
     });
     expect(approvedBody).not.toContain('private request note');
     expect(approvedBody).not.toContain('private decision note');
+  });
+
+  it('erases a pending Reader atomically, redacts identifiers and preserves unrelated Readers', async () => {
+    const administratorCookie = await bootstrapAdministrator();
+    const reader = await registerReader('erasure-reader@example.com');
+    const unrelated = await registerReader('erasure-unrelated@example.com');
+    const googleSubject = 'synthetic-gis-subject-for-erasure';
+    const linkedAt = Math.floor(Date.now() / 1_000);
+    await workerEnv.DB.prepare(
+      `INSERT INTO account (id, account_id, provider_id, user_id, created_at, updated_at)
+       VALUES (?, ?, 'google', ?, ?, ?)`,
+    )
+      .bind(crypto.randomUUID(), googleSubject, reader.id, linkedAt, linkedAt)
+      .run();
+    const created = await createDeletionRequest({
+      readerId: reader.id,
+      cookie: administratorCookie,
+      accountRevision: 1,
+      key: 'erasure-create-pending',
+    });
+    const deletion = (await created.json()) as { requestId: string; revision: number };
+    expect(
+      await workerEnv.DB.prepare('SELECT image FROM user WHERE id = ?').bind(reader.id).first(),
+    ).toEqual({ image: null });
+    expect(
+      await workerEnv.DB.prepare('SELECT state FROM reader_access_state WHERE user_id = ?')
+        .bind(reader.id)
+        .first(),
+    ).toEqual({ state: 'active' });
+    expect((await workerEnv.DB.prepare('SELECT object_key FROM user_photo').all()).results).toEqual(
+      [],
+    );
+    expect(
+      (await workerEnv.DB.prepare('SELECT object_key FROM user_photo_cleanup').all()).results,
+    ).toEqual([]);
+    expect((await workerEnv.FILES.list({ prefix: 'account-photos/' })).objects).toEqual([]);
+    const requestCorrelation = crypto.randomUUID();
+    await workerEnv.DB.prepare(
+      `INSERT INTO identity_event
+       (id, version, type, occurred_at, actor_realm, actor_id, subject_realm, subject_id,
+        result, request_id, problem_code, metadata)
+       VALUES (?, 1, 'test-reader-event', ?, 'administrator', ?, 'reader', ?, 'success', ?, NULL, ?)`,
+    )
+      .bind(
+        crypto.randomUUID(),
+        Date.now(),
+        'test-admin',
+        reader.id,
+        requestCorrelation,
+        JSON.stringify({ email: 'erasure-reader@example.com', readerId: reader.id }),
+      )
+      .run();
+    const unrelatedEventId = crypto.randomUUID();
+    await workerEnv.DB.prepare(
+      `INSERT INTO identity_event
+       (id, version, type, occurred_at, actor_realm, actor_id, subject_realm, subject_id,
+        result, request_id, problem_code, metadata)
+       VALUES (?, 1, 'unrelated-reader-event', ?, 'reader', ?, 'reader', ?, 'success', ?, NULL, ?)`,
+    )
+      .bind(
+        unrelatedEventId,
+        Date.now(),
+        unrelated.id,
+        unrelated.id,
+        crypto.randomUUID(),
+        JSON.stringify({ email: 'erasure-unrelated@example.com' }),
+      )
+      .run();
+
+    const erased = await eraseDeletionRequest({
+      readerId: reader.id,
+      requestId: deletion.requestId,
+      cookie: administratorCookie,
+      revision: deletion.revision,
+      key: 'erasure-pending-confirmation',
+      note: 'approved and erased',
+    });
+    if (erased.status !== 200) throw new Error(await erased.text());
+    expect(erased.status).toBe(200);
+    const receipt = (await erased.json()) as Record<string, unknown>;
+    expect(receipt).toMatchObject({ result: 'completed' });
+    expect(Object.keys(receipt).sort()).toEqual(['completedAt', 'operationId', 'result']);
+    expect(JSON.stringify(receipt)).not.toContain(reader.id);
+    expect(JSON.stringify(receipt)).not.toContain(deletion.requestId);
+    expect(JSON.stringify(receipt)).not.toContain('erasure-reader@example.com');
+    expect(
+      await workerEnv.DB.prepare('SELECT id FROM user WHERE id = ?').bind(reader.id).first(),
+    ).toBeNull();
+    expect(
+      await workerEnv.DB.prepare('SELECT id FROM account WHERE account_id = ?')
+        .bind(googleSubject)
+        .first(),
+    ).toBeNull();
+    const redacted = await workerEnv.DB.prepare(
+      `SELECT actor_realm, actor_id, subject_realm, subject_id, request_id, metadata
+       FROM identity_event WHERE type = 'test-reader-event'`,
+    ).first<{
+      actor_realm: string;
+      actor_id: string;
+      subject_realm: string | null;
+      subject_id: string | null;
+      request_id: string;
+      metadata: string | null;
+    }>();
+    expect(redacted).toMatchObject({
+      actor_realm: 'administrator',
+      actor_id: 'test-admin',
+      subject_realm: 'redacted',
+      subject_id: '[redacted]',
+      request_id: '[redacted]',
+      metadata: null,
+    });
+    const unrelatedEvent = await workerEnv.DB.prepare(
+      'SELECT actor_id, subject_id, metadata FROM identity_event WHERE id = ?',
+    )
+      .bind(unrelatedEventId)
+      .first<{ actor_id: string; subject_id: string; metadata: string }>();
+    expect(unrelatedEvent).toEqual({
+      actor_id: unrelated.id,
+      subject_id: unrelated.id,
+      metadata: JSON.stringify({ email: 'erasure-unrelated@example.com' }),
+    });
+    const replacement = await registerReader('erasure-reader@example.com');
+    expect(replacement.id).not.toBe(reader.id);
+    const replacementMe = await request('/v1/me', 'GET', { cookie: replacement.cookie });
+    expect(replacementMe.status).toBe(200);
+    expect(await replacementMe.json()).toMatchObject({
+      id: replacement.id,
+      email: 'erasure-reader@example.com',
+    });
+    await workerEnv.DB.prepare(
+      `INSERT INTO account (id, account_id, provider_id, user_id, created_at, updated_at)
+       VALUES (?, ?, 'google', ?, ?, ?)`,
+    )
+      .bind(crypto.randomUUID(), googleSubject, replacement.id, linkedAt, linkedAt)
+      .run();
+    expect(
+      await workerEnv.DB.prepare('SELECT user_id FROM account WHERE account_id = ?')
+        .bind(googleSubject)
+        .first<{ user_id: string }>(),
+    ).toEqual({ user_id: replacement.id });
+    const replay = await eraseDeletionRequest({
+      readerId: reader.id,
+      requestId: deletion.requestId,
+      cookie: administratorCookie,
+      revision: deletion.revision,
+      key: 'erasure-pending-confirmation',
+      note: 'approved and erased',
+    });
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual(receipt);
+  });
+
+  it('blocks production and unknown R2 objects without changing Reader or request state', async () => {
+    const administratorCookie = await bootstrapAdministrator();
+    const reader = await registerReader('erasure-blocked@example.com');
+    const created = await createDeletionRequest({
+      readerId: reader.id,
+      cookie: administratorCookie,
+      accountRevision: 1,
+      key: 'erasure-blocked-create',
+    });
+    const deletion = (await created.json()) as { requestId: string; revision: number };
+    const administrator = await workerEnv.DB.prepare('SELECT id FROM admin_user WHERE email = ?')
+      .bind('deletion-admin@example.com')
+      .first<{ id: string }>();
+    if (administrator === null) throw new Error('Expected the test Administrator.');
+    const production = await eraseReader({
+      db: workerEnv.DB,
+      files: workerEnv.FILES,
+      environment: 'production',
+      runtime: createIdentityRuntime({
+        env: testEnv(),
+        requestUrl: 'https://service.fixture.test',
+      }),
+      administratorId: administrator.id,
+      readerId: reader.id,
+      requestId: deletion.requestId,
+      headers: new Headers({ cookie: administratorCookie }),
+      ifMatch: `"${String(deletion.revision)}"`,
+      idempotencyKey: 'erasure-production-blocked',
+      note: 'approval note',
+    });
+    expect(production).toEqual({ kind: 'production-operation-disabled' });
+
+    const incompleteFiles = new Proxy(workerEnv.FILES, {
+      get(bucket, property): unknown {
+        if (property === 'list') {
+          return () => Promise.reject(new Error('injected incomplete R2 listing'));
+        }
+        const value: unknown = Reflect.get(bucket, property, bucket);
+        return typeof value === 'function'
+          ? (value as (...args: unknown[]) => unknown).bind(bucket)
+          : value;
+      },
+    });
+    const incomplete = await eraseDeletionRequest({
+      readerId: reader.id,
+      requestId: deletion.requestId,
+      cookie: administratorCookie,
+      revision: deletion.revision,
+      key: 'erasure-incomplete-list-blocked',
+      note: 'approval note',
+      files: incompleteFiles,
+    });
+    expect(incomplete.status).toBe(409);
+    expect(await incomplete.json()).toMatchObject({ code: 'reader-erasure-blocked' });
+
+    const orphanKey = `account-photos/${crypto.randomUUID()}`;
+    await workerEnv.FILES.put(orphanKey, new Uint8Array([1, 2, 3]));
+    const blocked = await eraseDeletionRequest({
+      readerId: reader.id,
+      requestId: deletion.requestId,
+      cookie: administratorCookie,
+      revision: deletion.revision,
+      key: 'erasure-orphan-blocked',
+      note: 'approval note',
+    });
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ code: 'reader-erasure-blocked' });
+    expect(
+      await workerEnv.DB.prepare('SELECT id FROM user WHERE id = ?').bind(reader.id).first(),
+    ).not.toBeNull();
+    expect(
+      await workerEnv.DB.prepare('SELECT state, revision FROM reader_deletion_request WHERE id = ?')
+        .bind(deletion.requestId)
+        .first(),
+    ).toEqual({ state: 'pending_review', revision: deletion.revision });
+    await workerEnv.FILES.delete(orphanKey);
+    const retried = await eraseDeletionRequest({
+      readerId: reader.id,
+      requestId: deletion.requestId,
+      cookie: administratorCookie,
+      revision: deletion.revision,
+      key: 'erasure-orphan-blocked',
+      note: 'approval note',
+    });
+    expect(retried.status).toBe(200);
+  });
+
+  it('erases a previously approved request with its current revision and rejects a stale confirmation', async () => {
+    const administratorCookie = await bootstrapAdministrator();
+    const reader = await registerReader('erasure-approved@example.com');
+    const created = await createDeletionRequest({
+      readerId: reader.id,
+      cookie: administratorCookie,
+      accountRevision: 1,
+      key: 'erasure-approved-create',
+    });
+    const deletion = (await created.json()) as { requestId: string; revision: number };
+    const approved = await transitionDeletionRequest({
+      readerId: reader.id,
+      requestId: deletion.requestId,
+      cookie: administratorCookie,
+      revision: deletion.revision,
+      key: 'erasure-approved-transition',
+      state: 'approved',
+      note: 'approved previously',
+    });
+    const approval = (await approved.json()) as { state: string; revision: number };
+    expect(approval.state).toBe('approved');
+    const stale = await eraseDeletionRequest({
+      readerId: reader.id,
+      requestId: deletion.requestId,
+      cookie: administratorCookie,
+      revision: deletion.revision,
+      key: 'erasure-approved-stale',
+    });
+    expect(stale.status).toBe(412);
+    expect(
+      await workerEnv.DB.prepare('SELECT state, revision FROM reader_deletion_request WHERE id = ?')
+        .bind(deletion.requestId)
+        .first(),
+    ).toEqual({ state: 'approved', revision: approval.revision });
+    const erased = await eraseDeletionRequest({
+      readerId: reader.id,
+      requestId: deletion.requestId,
+      cookie: administratorCookie,
+      revision: approval.revision,
+      key: 'erasure-approved-confirmation',
+    });
+    expect(erased.status).toBe(200);
+    expect(
+      await workerEnv.DB.prepare('SELECT id FROM user WHERE id = ?').bind(reader.id).first(),
+    ).toBeNull();
+  });
+
+  it('allows only one concurrent confirmation to own the photo fence', async () => {
+    const administratorCookie = await bootstrapAdministrator();
+    const reader = await registerReader('erasure-concurrent@example.com');
+    const created = await createDeletionRequest({
+      readerId: reader.id,
+      cookie: administratorCookie,
+      accountRevision: 1,
+      key: 'erasure-concurrent-create',
+    });
+    const deletion = (await created.json()) as { requestId: string; revision: number };
+    const confirmations = await Promise.all([
+      eraseDeletionRequest({
+        readerId: reader.id,
+        requestId: deletion.requestId,
+        cookie: administratorCookie,
+        revision: deletion.revision,
+        key: 'erasure-concurrent-confirmation-a',
+        note: 'confirm A',
+      }),
+      eraseDeletionRequest({
+        readerId: reader.id,
+        requestId: deletion.requestId,
+        cookie: administratorCookie,
+        revision: deletion.revision,
+        key: 'erasure-concurrent-confirmation-b',
+        note: 'confirm B',
+      }),
+    ]);
+    const statuses = confirmations.map(({ status }) => status);
+    expect(statuses.filter((status) => status === 200)).toHaveLength(1);
+    expect(statuses.some((status) => status === 404 || status === 409)).toBe(true);
+    expect(
+      await workerEnv.DB.prepare('SELECT count(*) AS count FROM reader_erasure_receipt').first<{
+        count: number;
+      }>(),
+    ).toEqual({ count: 1 });
+    expect(
+      await workerEnv.DB.prepare('SELECT id FROM user WHERE id = ?').bind(reader.id).first(),
+    ).toBeNull();
+  });
+
+  it('fails closed for any Reader photo intent or cleanup row without deleting R2 objects', async () => {
+    const administratorCookie = await bootstrapAdministrator();
+    const reader = await registerReader('erasure-photo-blocked@example.com');
+    const created = await createDeletionRequest({
+      readerId: reader.id,
+      cookie: administratorCookie,
+      accountRevision: 1,
+      key: 'erasure-photo-blocked-create',
+    });
+    const deletion = (await created.json()) as { requestId: string; revision: number };
+    const photoKey = `account-photos/${crypto.randomUUID()}`;
+    const cleanupKey = `account-photos/${crypto.randomUUID()}`;
+    await workerEnv.DB.prepare(
+      `INSERT INTO user_photo
+       (photo_id, user_id, object_key, content_type, byte_length, state, created_at)
+       VALUES (?, ?, ?, 'image/jpeg', 3, 'uploading', ?)`,
+    )
+      .bind(crypto.randomUUID(), reader.id, photoKey, Date.now())
+      .run();
+    const photoBlocked = await eraseDeletionRequest({
+      readerId: reader.id,
+      requestId: deletion.requestId,
+      cookie: administratorCookie,
+      revision: deletion.revision,
+      key: 'erasure-photo-intent-blocked',
+      note: 'approval note',
+    });
+    expect(photoBlocked.status).toBe(409);
+    expect(await workerEnv.FILES.get(photoKey)).toBeNull();
+
+    await workerEnv.DB.prepare('DELETE FROM user_photo WHERE user_id = ?').bind(reader.id).run();
+    await workerEnv.DB.prepare(
+      `INSERT INTO user_photo_cleanup
+       (cleanup_id, user_id, object_key, state, created_at)
+       VALUES (?, ?, ?, 'pending', ?)`,
+    )
+      .bind(crypto.randomUUID(), reader.id, cleanupKey, Date.now())
+      .run();
+    const cleanupBlocked = await eraseDeletionRequest({
+      readerId: reader.id,
+      requestId: deletion.requestId,
+      cookie: administratorCookie,
+      revision: deletion.revision,
+      key: 'erasure-photo-cleanup-blocked',
+      note: 'approval note',
+    });
+    expect(cleanupBlocked.status).toBe(409);
+    expect(await workerEnv.FILES.get(cleanupKey)).toBeNull();
+    expect(
+      await workerEnv.DB.prepare('SELECT id FROM user WHERE id = ?').bind(reader.id).first(),
+    ).not.toBeNull();
+    expect(
+      await workerEnv.DB.prepare('SELECT state FROM reader_deletion_request WHERE id = ?')
+        .bind(deletion.requestId)
+        .first<{ state: string }>(),
+    ).toEqual({ state: 'pending_review' });
+  });
+
+  it('does not take over an expired photo fence and leaves rejected requests intact', async () => {
+    const administratorCookie = await bootstrapAdministrator();
+    const fencedReader = await registerReader('erasure-expired-fence@example.com');
+    const fencedRequest = await createDeletionRequest({
+      readerId: fencedReader.id,
+      cookie: administratorCookie,
+      accountRevision: 1,
+      key: 'erasure-expired-fence-create',
+    });
+    const fencedDeletion = (await fencedRequest.json()) as { requestId: string; revision: number };
+    await workerEnv.DB.prepare(
+      'INSERT INTO user_photo_lock (user_id, lock_token, expires_at) VALUES (?, ?, ?)',
+    )
+      .bind(fencedReader.id, crypto.randomUUID(), Date.now() - 1)
+      .run();
+    const fenced = await eraseDeletionRequest({
+      readerId: fencedReader.id,
+      requestId: fencedDeletion.requestId,
+      cookie: administratorCookie,
+      revision: fencedDeletion.revision,
+      key: 'erasure-expired-fence-attempt',
+      note: 'approval note',
+    });
+    expect(fenced.status).toBe(409);
+    expect(
+      await workerEnv.DB.prepare('SELECT lock_token FROM user_photo_lock WHERE user_id = ?')
+        .bind(fencedReader.id)
+        .first<{ lock_token: string }>(),
+    ).not.toBeNull();
+    expect(
+      await workerEnv.DB.prepare('SELECT id FROM user WHERE id = ?').bind(fencedReader.id).first(),
+    ).not.toBeNull();
+
+    const rejectedReader = await registerReader('erasure-rejected@example.com');
+    const rejectedRequest = await createDeletionRequest({
+      readerId: rejectedReader.id,
+      cookie: administratorCookie,
+      accountRevision: 1,
+      key: 'erasure-rejected-create',
+    });
+    const rejectedDeletion = (await rejectedRequest.json()) as {
+      requestId: string;
+      revision: number;
+    };
+    await transitionDeletionRequest({
+      readerId: rejectedReader.id,
+      requestId: rejectedDeletion.requestId,
+      cookie: administratorCookie,
+      revision: rejectedDeletion.revision,
+      key: 'erasure-reject',
+      state: 'rejected',
+      note: 'do not erase',
+    });
+    const rejectedErase = await eraseDeletionRequest({
+      readerId: rejectedReader.id,
+      requestId: rejectedDeletion.requestId,
+      cookie: administratorCookie,
+      revision: rejectedDeletion.revision + 1,
+      key: 'erasure-rejected-attempt',
+    });
+    expect(rejectedErase.status).toBe(409);
+    expect(
+      await workerEnv.DB.prepare('SELECT id FROM user WHERE id = ?')
+        .bind(rejectedReader.id)
+        .first(),
+    ).not.toBeNull();
+    expect(
+      await workerEnv.DB.prepare('SELECT state FROM reader_deletion_request WHERE id = ?')
+        .bind(rejectedDeletion.requestId)
+        .first<{ state: string }>(),
+    ).toEqual({ state: 'rejected' });
+  });
+
+  it('rolls back every erasure mutation after a D1 failure and allows the same confirmation to retry', async () => {
+    const administratorCookie = await bootstrapAdministrator();
+    const reader = await registerReader('erasure-retry@example.com');
+    const created = await createDeletionRequest({
+      readerId: reader.id,
+      cookie: administratorCookie,
+      accountRevision: 1,
+      key: 'erasure-retry-create',
+    });
+    const deletion = (await created.json()) as { requestId: string; revision: number };
+    await workerEnv.DB.prepare(
+      `CREATE TRIGGER reject_reader_erasure BEFORE DELETE ON user
+       WHEN OLD.id = '${reader.id}' BEGIN SELECT RAISE(ABORT, 'injected erasure failure'); END`,
+    ).run();
+    try {
+      const failed = await eraseDeletionRequest({
+        readerId: reader.id,
+        requestId: deletion.requestId,
+        cookie: administratorCookie,
+        revision: deletion.revision,
+        key: 'erasure-retry-same-confirmation',
+        note: 'approval note',
+      });
+      expect(failed.status).toBe(500);
+    } finally {
+      await workerEnv.DB.prepare('DROP TRIGGER reject_reader_erasure').run();
+    }
+    expect(
+      await workerEnv.DB.prepare('SELECT id FROM user WHERE id = ?').bind(reader.id).first(),
+    ).not.toBeNull();
+    expect(
+      await workerEnv.DB.prepare('SELECT state, revision FROM reader_deletion_request WHERE id = ?')
+        .bind(deletion.requestId)
+        .first(),
+    ).toEqual({ state: 'pending_review', revision: deletion.revision });
+    expect(
+      await workerEnv.DB.prepare('SELECT count(*) AS count FROM reader_erasure_receipt').first<{
+        count: number;
+      }>(),
+    ).toEqual({ count: 0 });
+
+    const retried = await eraseDeletionRequest({
+      readerId: reader.id,
+      requestId: deletion.requestId,
+      cookie: administratorCookie,
+      revision: deletion.revision,
+      key: 'erasure-retry-same-confirmation',
+      note: 'approval note',
+    });
+    expect(retried.status).toBe(200);
+    expect(
+      await workerEnv.DB.prepare('SELECT id FROM user WHERE id = ?').bind(reader.id).first(),
+    ).toBeNull();
   });
 });

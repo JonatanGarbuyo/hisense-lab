@@ -44,6 +44,8 @@ import {
   AdminReaderDeletionRequestTransitionSchema,
   AdminReaderDeletionRequestCreateSchema,
   AdminReaderDeletionRequestStatusSchema,
+  AdminReaderErasureRequestSchema,
+  AdminReaderErasureReceiptSchema,
   AdminReaderDeletionInboxSchema,
   AdminReaderSocialIdentityParamsSchema,
   AdminReaderSocialIdentityUnlinkSchema,
@@ -80,6 +82,7 @@ import {
   type AdminReaderDeletionRequest,
   type AdminReaderDeletionInbox,
   type AdminReaderDeletionRequestTransition,
+  type AdminReaderErasureReceipt,
   type AdminReaderSocialIdentityUnlink,
   type AdminReaderSessions,
   type AdminReaderSessionRevocation,
@@ -712,6 +715,29 @@ export async function adminTransitionReaderDeletionRequest(
       body.data,
       undefined,
       'PUT',
+      { 'if-match': `"${String(revision)}"`, 'idempotency-key': idempotencyKey },
+    ),
+  );
+  if (!parsed.success) throw new ApiError(502);
+  return parsed.data;
+}
+
+export async function adminEraseReader(
+  userId: AdminUserDetailParams['userId'],
+  requestId: string,
+  revision: number,
+  idempotencyKey: string,
+  note?: string,
+): Promise<AdminReaderErasureReceipt> {
+  const params = AdminReaderDeletionRequestParamsSchema.safeParse({ userId, requestId });
+  const body = AdminReaderErasureRequestSchema.safeParse(note === undefined ? {} : { note });
+  if (!params.success || !body.success) throw new ApiError(400, 'bad-request');
+  const parsed = AdminReaderErasureReceiptSchema.safeParse(
+    await request(
+      `/v1/admin/users/${encodeURIComponent(params.data.userId)}/deletion-requests/${encodeURIComponent(params.data.requestId)}/erase`,
+      body.data,
+      undefined,
+      'POST',
       { 'if-match': `"${String(revision)}"`, 'idempotency-key': idempotencyKey },
     ),
   );
