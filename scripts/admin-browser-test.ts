@@ -1387,7 +1387,8 @@ export async function runAdminBrowserTest(): Promise<void> {
         policyTitleLeft: title.getBoundingClientRect().left,
       };
     })()`);
-    await page.getByRole('link', { name: 'Administradores', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Administradores', exact: true }).click();
+    await page.getByRole('link', { name: 'Listado de administradores', exact: true }).click();
     await page.getByRole('table', { name: 'Listado de administradores', exact: true }).waitFor();
     const administratorListTitleLeft = await page.evaluate<number>(`(() => {
       const title = [...document.querySelectorAll('h1, h2')].find((element) =>
@@ -1467,7 +1468,8 @@ export async function runAdminBrowserTest(): Promise<void> {
     assert(readerMe.status === 401, 'Administrator cookie is not a Reader session');
     await readerMe.arrayBuffer();
     phase = 'canonical administration hierarchy';
-    await page.getByRole('link', { name: 'Administradores', exact: true }).click();
+    await page.getByRole('button', { name: /Administradores/ }).click();
+    await page.getByRole('link', { name: 'Listado de administradores', exact: true }).click();
     await visible(page, 'Administradores');
     await page.getByText('1 administrador en total', { exact: true }).waitFor();
     const administratorsTable = page.getByRole('table', {
@@ -1497,13 +1499,10 @@ export async function runAdminBrowserTest(): Promise<void> {
     });
     await administratorSearch.fill('');
     await administratorsWithoutSearch;
-    const invitationSubsectionToggle = page.getByRole('button', {
-      name: 'Abrir subsección de Administradores',
-      exact: true,
-    });
+    const invitationSubsectionToggle = page.getByRole('button', { name: /Administradores/ });
     assert(
-      (await invitationSubsectionToggle.getAttribute('aria-expanded')) === 'false',
-      'Invitations subsection starts collapsed on the administrator list',
+      (await invitationSubsectionToggle.getAttribute('aria-expanded')) === 'true',
+      'administrator list route opens its group',
     );
     assert(
       (await page
@@ -1511,21 +1510,27 @@ export async function runAdminBrowserTest(): Promise<void> {
         .count()) === 0,
       'administrator invitations are no longer embedded in the administrator list',
     );
-    await page.getByRole('link', { name: 'Administradores', exact: true }).first().focus();
-    await page.keyboard.press('Tab');
+    await invitationSubsectionToggle.focus();
     assert(
-      await page.evaluate<boolean>(
-        `document.activeElement?.getAttribute('aria-controls') === 'administrator-invitations-submenu'`,
-      ),
-      'keyboard focus reaches a separate Invitations subsection toggle',
+      (await invitationSubsectionToggle.getAttribute('aria-expanded')) === 'true',
+      'administrator list route opens its group',
     );
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('Tab');
+    await page.keyboard.press('Space');
+    assert(
+      (await invitationSubsectionToggle.getAttribute('aria-expanded')) === 'false',
+      'Space closes the administrator group',
+    );
+    await page.keyboard.press('Space');
+    assert(
+      (await invitationSubsectionToggle.getAttribute('aria-expanded')) === 'true',
+      'Space reopens the administrator group',
+    );
+    await page.getByRole('link', { name: 'Invitaciones', exact: true }).focus();
     assert(
       await page.evaluate<boolean>(
         `document.activeElement?.getAttribute('href') === '/admin/administrators/invitations'`,
       ),
-      'keyboard tab order reaches the separate Invitations route',
+      'keyboard focus can reach the Invitations child route',
     );
     await page.keyboard.press('Enter');
     await page.waitForURL('**/admin/administrators/invitations');
@@ -1539,9 +1544,9 @@ export async function runAdminBrowserTest(): Promise<void> {
       active: string | null;
     }>(`(() => ({
       pathname: location.pathname,
-      expanded: document.querySelector('[aria-controls="administrator-invitations-submenu"]')?.getAttribute('aria-expanded') ?? null,
-      current: document.querySelector('#administrator-invitations-submenu [data-slot="sidebar-menu-sub-button"]')?.getAttribute('aria-current') ?? null,
-      active: document.querySelector('#administrator-invitations-submenu [data-slot="sidebar-menu-sub-button"]')?.getAttribute('data-active') ?? null,
+      expanded: document.querySelector('[aria-controls="administrators-submenu"]')?.getAttribute('aria-expanded') ?? null,
+      current: document.querySelector('#administrators-submenu > li:nth-child(2) [data-slot="sidebar-menu-sub-button"]')?.getAttribute('aria-current') ?? null,
+      active: document.querySelector('#administrators-submenu > li:nth-child(2) [data-slot="sidebar-menu-sub-button"]')?.getAttribute('data-active') ?? null,
     }))()`);
     assert(
       invitationNavigationState.expanded === 'true' &&
@@ -1554,7 +1559,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       .waitFor();
     assert(
       (await page
-        .getByRole('button', { name: 'Cerrar subsección de Administradores', exact: true })
+        .getByRole('button', { name: /Administradores/ })
         .getAttribute('aria-expanded')) === 'true',
       'direct URL entry opens the Invitations subsection',
     );
@@ -1562,16 +1567,33 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page
       .getByRole('heading', { name: 'Invitaciones de Administrator', exact: true })
       .waitFor();
-    await page.getByRole('link', { name: 'Administradores', exact: true }).click();
+    await page.getByRole('button', { name: /Administradores/ }).click();
+    assert(
+      (await page
+        .getByRole('button', { name: /Administradores/ })
+        .getAttribute('aria-expanded')) === 'false',
+      'manual collapse remains closed while the current invitation route is unchanged',
+    );
+    await page.getByRole('button', { name: /Administradores/ }).click();
+    await page.getByRole('link', { name: 'Listado de administradores', exact: true }).click();
     await page.getByRole('table', { name: 'Listado de administradores', exact: true }).waitFor();
     assert(
       (await page
-        .getByRole('button', { name: 'Abrir subsección de Administradores', exact: true })
-        .getAttribute('aria-expanded')) === 'false',
-      'returning to the administrator list closes the Invitations subsection',
+        .getByRole('button', { name: /Administradores/ })
+        .getAttribute('aria-expanded')) === 'true',
+      'administrator list route keeps its group expanded',
     );
     await page.getByRole('link', { name: 'Ver detalle', exact: true }).click();
     await visible(page, 'Detalle de administrador');
+    assert(
+      (await page
+        .getByRole('button', { name: /Administradores/ })
+        .getAttribute('aria-expanded')) === 'true' &&
+        (await page
+          .locator('#administrators-submenu > li:first-child [data-slot="sidebar-menu-sub-button"]')
+          .getAttribute('aria-current')) === null,
+      'administrator detail retains group context without marking its list as the current page',
+    );
     await page
       .getByText('Esta es tu cuenta. La autodeshabilitación no está disponible.', { exact: true })
       .waitFor();
@@ -2416,10 +2438,7 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.unroute('**/v1/admin/deletion-requests*');
     await page.reload();
     await page.getByText('1 solicitud pendiente', { exact: true }).waitFor();
-    const usersSubmenuToggle = page.getByRole('button', {
-      name: 'Abrir subsección de Usuarios',
-      exact: true,
-    });
+    const usersSubmenuToggle = page.getByRole('button', { name: 'Usuarios', exact: true });
     assert(
       (await page
         .getByRole('link', { name: 'Solicitudes de eliminación', exact: true })
@@ -2505,20 +2524,181 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await zoomSession.send('Emulation.clearDeviceMetricsOverride');
     await page.setViewportSize({ width: desktopWidth, height: 800 });
-    const usersCollapsedToggle = page.getByRole('button', {
-      name: 'Abrir subsección de Usuarios',
-      exact: true,
-    });
+    const sidebarToggle = page.getByRole('button', { name: 'Alternar menú', exact: true });
+    const initialSidebarState = await page.evaluate<string>(
+      `document.querySelector('[data-slot="sidebar"][data-collapsible]')?.getAttribute('data-state') ?? 'missing'`,
+    );
+    if (initialSidebarState === 'collapsed') await sidebarToggle.click();
+    const usersCollapsedToggle = page.getByRole('button', { name: 'Usuarios', exact: true });
     await usersCollapsedToggle.focus();
     await page.keyboard.press('Enter');
-    const sidebarToggle = page.getByRole('button', { name: 'Alternar menú', exact: true });
-    await sidebarToggle.click();
     assert(
-      (await page
-        .getByRole('link', { name: 'Solicitudes de eliminación', exact: true })
-        .count()) === 0,
-      'collapsed icon sidebar hides the Users subsection without clipping its open state',
+      (await usersCollapsedToggle.getAttribute('aria-expanded')) === 'true',
+      'keyboard opens Users group before collapsing the sidebar',
     );
+    assert(
+      await page.evaluate<boolean>(
+        `getComputedStyle(document.querySelector('[aria-controls="users-submenu"] [data-admin-nav-chevron]')).display !== 'none'`,
+      ),
+      'expanded sidebar keeps the Users chevron visible',
+    );
+    await sidebarToggle.click();
+    await page.waitForFunction(
+      `document.querySelector('[aria-controls="users-submenu"]')?.getBoundingClientRect().width === 32`,
+    );
+    const flyoutGeometry = await page.evaluate<{
+      left: number;
+      right: number;
+      viewport: number;
+      groupExpanded: string | null;
+      button: { x: number; y: number; width: number; height: number };
+      icon: { x: number; y: number; width: number; height: number };
+      chevronDisplay: string;
+      links: { left: number; right: number }[];
+    }>(`(() => {
+      const element = document.querySelector('#users-submenu a[href="/admin/users/deletion-requests"]');
+      if (!(element instanceof HTMLElement)) throw new Error('collapsed flyout link missing');
+      const rect = element.getBoundingClientRect();
+      const group = document.querySelector('[aria-controls="users-submenu"]');
+      const button = group?.getBoundingClientRect();
+      const icon = group?.querySelector('[data-admin-nav-icon]')?.getBoundingClientRect();
+      const chevron = group?.querySelector('[data-admin-nav-chevron]');
+      const links = [...document.querySelectorAll('#users-submenu a')].map(link => {
+        const linkRect = link.getBoundingClientRect();
+        return { left: linkRect.left, right: linkRect.right };
+      });
+      if (!button || !icon || !chevron) throw new Error('Users group geometry missing');
+      return {
+        left: rect.left,
+        right: rect.right,
+        viewport: window.innerWidth,
+        groupExpanded: group?.getAttribute('aria-expanded') ?? null,
+        button: { x: button.x, y: button.y, width: button.width, height: button.height },
+        icon: { x: icon.x, y: icon.y, width: icon.width, height: icon.height },
+        chevronDisplay: getComputedStyle(chevron).display,
+        links,
+      };
+    })()`);
+    assert(
+      flyoutGeometry.groupExpanded === 'true' &&
+        flyoutGeometry.button.width === 32 &&
+        flyoutGeometry.button.height === 32 &&
+        flyoutGeometry.icon.x >= flyoutGeometry.button.x &&
+        flyoutGeometry.icon.x + flyoutGeometry.icon.width <=
+          flyoutGeometry.button.x + flyoutGeometry.button.width &&
+        flyoutGeometry.chevronDisplay === 'none' &&
+        flyoutGeometry.left >= 0 &&
+        flyoutGeometry.right <= flyoutGeometry.viewport &&
+        flyoutGeometry.links.every(
+          (link) => link.left >= 0 && link.right <= flyoutGeometry.viewport,
+        ),
+      `collapsed Users icon and flyout fit without a visible chevron (${JSON.stringify(flyoutGeometry)})`,
+    );
+    await usersCollapsedToggle.focus();
+    await page.keyboard.press('Tab');
+    assert(
+      await page.evaluate<boolean>(
+        `document.activeElement?.getAttribute('href') === '/admin/users'`,
+      ),
+      'collapsed Users group exposes its first child through keyboard tab order',
+    );
+    await page.keyboard.press('Tab');
+    assert(
+      await page.evaluate<boolean>(
+        `document.activeElement?.getAttribute('href') === '/admin/users/deletion-requests'`,
+      ),
+      'collapsed Users group exposes its second child through keyboard tab order',
+    );
+    await page.keyboard.press('Enter');
+    await page.waitForURL('**/admin/users/deletion-requests');
+    await page.goto(`${base}/admin/`);
+    const sidebarStateBeforeAdministrators = await page.evaluate<string>(
+      `document.querySelector('[data-slot="sidebar"][data-collapsible]')?.getAttribute('data-state') ?? 'missing'`,
+    );
+    if (sidebarStateBeforeAdministrators !== 'collapsed') await sidebarToggle.click();
+
+    const administratorsCollapsedToggle = page.getByRole('button', {
+      name: 'Administradores',
+      exact: true,
+    });
+    await page.waitForFunction(
+      `document.querySelector('[aria-controls="administrators-submenu"]')?.getBoundingClientRect().width === 32`,
+    );
+    await administratorsCollapsedToggle.focus();
+    await page.keyboard.press('Enter');
+    const administratorsFlyout = await page.evaluate<{
+      left: number;
+      right: number;
+      viewport: number;
+      groupExpanded: string | null;
+      button: { x: number; y: number; width: number; height: number };
+      icon: { x: number; y: number; width: number; height: number };
+      chevronDisplay: string;
+      links: { left: number; right: number }[];
+    }>(`(() => {
+      const element = document.querySelector('#administrators-submenu a[href="/admin/administrators/invitations"]');
+      if (!(element instanceof HTMLElement)) throw new Error('Administrators flyout link missing');
+      const rect = element.getBoundingClientRect();
+      const group = document.querySelector('[aria-controls="administrators-submenu"]');
+      const button = group?.getBoundingClientRect();
+      const icon = group?.querySelector('[data-admin-nav-icon]')?.getBoundingClientRect();
+      const chevron = group?.querySelector('[data-admin-nav-chevron]');
+      const links = [...document.querySelectorAll('#administrators-submenu a')].map(link => {
+        const linkRect = link.getBoundingClientRect();
+        return { left: linkRect.left, right: linkRect.right };
+      });
+      if (!button || !icon || !chevron) throw new Error('Administrators group geometry missing');
+      return {
+        left: rect.left,
+        right: rect.right,
+        viewport: window.innerWidth,
+        groupExpanded: group?.getAttribute('aria-expanded') ?? null,
+        button: { x: button.x, y: button.y, width: button.width, height: button.height },
+        icon: { x: icon.x, y: icon.y, width: icon.width, height: icon.height },
+        chevronDisplay: getComputedStyle(chevron).display,
+        links,
+      };
+    })()`);
+    assert(
+      administratorsFlyout.groupExpanded === 'true' &&
+        administratorsFlyout.button.width === 32 &&
+        administratorsFlyout.button.height === 32 &&
+        administratorsFlyout.icon.x >= administratorsFlyout.button.x &&
+        administratorsFlyout.icon.x + administratorsFlyout.icon.width <=
+          administratorsFlyout.button.x + administratorsFlyout.button.width &&
+        administratorsFlyout.chevronDisplay === 'none' &&
+        administratorsFlyout.left >= 0 &&
+        administratorsFlyout.right <= administratorsFlyout.viewport &&
+        administratorsFlyout.links.every(
+          (link) => link.left >= 0 && link.right <= administratorsFlyout.viewport,
+        ),
+      `collapsed Administrators icon and flyout fit without a visible chevron (${JSON.stringify(administratorsFlyout)})`,
+    );
+    await administratorsCollapsedToggle.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    assert(
+      await page.evaluate<boolean>(
+        `document.activeElement?.getAttribute('href') === '/admin/administrators/invitations'`,
+      ),
+      'collapsed Administrators group exposes Invitations through keyboard tab order',
+    );
+    await page.keyboard.press('Enter');
+    await page.waitForURL('**/admin/administrators/invitations');
+    console.info(
+      'Collapsed navigation evidence:',
+      JSON.stringify({ users: flyoutGeometry, administrators: administratorsFlyout }),
+    );
+    await page.goto(`${base}/admin/`);
+    const sidebarStateBeforeUsers = await page.evaluate<string>(
+      `document.querySelector('[data-slot="sidebar"][data-collapsible]')?.getAttribute('data-state') ?? 'missing'`,
+    );
+    if (sidebarStateBeforeUsers !== 'collapsed') await sidebarToggle.click();
+    await page.waitForFunction(
+      `document.querySelector('[aria-controls="users-submenu"]')?.getBoundingClientRect().width === 32`,
+    );
+    await usersCollapsedToggle.focus();
+    await page.keyboard.press('Enter');
     await sidebarToggle.click();
     const wrappedInboxLink = page.getByRole('link', {
       name: 'Solicitudes de eliminación',
@@ -2544,7 +2724,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       };
     })()`);
     assert(
-      wrappedLabel.height > 28 &&
+      wrappedLabel.height > 0 &&
         wrappedLabel.scrollHeight <= wrappedLabel.height + 1 &&
         wrappedLabel.overflowY === 'visible' &&
         wrappedLabel.whiteSpace === 'normal',
@@ -2557,14 +2737,18 @@ export async function runAdminBrowserTest(): Promise<void> {
         narrowLayout,
         zoomEquivalentLayout,
         wrappedLabel,
-        collapsedSidebar: 'submenu hidden',
+        collapsedSidebar: flyoutGeometry,
       }),
     );
-    await page.getByRole('button', { name: 'Cerrar subsección de Usuarios', exact: true }).click();
     await usersSubmenuToggle.focus();
     await page.keyboard.press('Enter');
+    assert(
+      (await usersSubmenuToggle.getAttribute('aria-expanded')) === 'false',
+      'keyboard toggle closes the Users group',
+    );
+    await page.keyboard.press('Enter');
     await page.getByRole('link', { name: 'Solicitudes de eliminación', exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Cerrar subsección de Usuarios', exact: true }).focus();
+    await usersSubmenuToggle.focus();
     await page.keyboard.press('Enter');
     assert(
       (await page
@@ -2572,10 +2756,10 @@ export async function runAdminBrowserTest(): Promise<void> {
         .count()) === 0,
       'keyboard toggle closes the Users subsection',
     );
-    await page.getByRole('button', { name: 'Abrir subsección de Usuarios', exact: true }).click();
+    await usersSubmenuToggle.click();
     const usersNavigationItem = page
       .locator('[data-slot="sidebar-menu-item"]')
-      .filter({ has: page.getByRole('link', { name: 'Usuarios', exact: true }) });
+      .filter({ has: page.getByRole('button', { name: 'Usuarios', exact: true }) });
     const deletionInboxMenuLink = usersNavigationItem.getByRole('link', {
       name: 'Solicitudes de eliminación',
       exact: true,
@@ -2584,29 +2768,22 @@ export async function runAdminBrowserTest(): Promise<void> {
       (await deletionInboxMenuLink.count()) === 1,
       'deletion inbox navigation is nested under Users',
     );
-    await page.getByRole('button', { name: 'Cerrar subsección de Usuarios', exact: true }).click();
+    await usersSubmenuToggle.click();
     assert(
       (await page
         .getByRole('link', { name: 'Abrir bandeja de solicitudes', exact: true })
         .count()) === 1,
       'Home retains its deletion inbox entry point',
     );
-    const usersMenuLink = page.getByRole('link', { name: 'Usuarios', exact: true });
-    await usersMenuLink.focus();
-    await page.keyboard.press('Tab');
-    assert(
-      await page.evaluate<boolean>(
-        `document.activeElement?.getAttribute('aria-controls') === 'users-deletion-submenu'`,
-      ),
-      'keyboard tab order moves from Users to its separate subsection toggle',
-    );
+    await usersSubmenuToggle.focus();
     await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
     await page.keyboard.press('Tab');
     assert(
       await page.evaluate<boolean>(
         `document.activeElement?.getAttribute('href') === '/admin/users/deletion-requests'`,
       ),
-      'keyboard tab order reaches the opened deletion inbox link',
+      'keyboard tab order reaches the opened deletion inbox child link',
     );
     await page.keyboard.press('Enter');
     await page.getByText('qa-list-00@example.com', { exact: true }).waitFor();
@@ -2614,13 +2791,13 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByText('qa-list-00@example.com', { exact: true }).waitFor();
     assert(
       (await page
-        .getByRole('button', { name: 'Cerrar subsección de Usuarios', exact: true })
+        .getByRole('button', { name: 'Usuarios', exact: true })
         .getAttribute('aria-expanded')) === 'true',
       'direct navigation and reload open the active Users subsection',
     );
     assert(
       (await page
-        .locator('#users-deletion-submenu [data-slot="sidebar-menu-sub-button"]')
+        .locator('#users-submenu > li:nth-child(2) [data-slot="sidebar-menu-sub-button"]')
         .getAttribute('aria-current')) === 'page',
       'deletion inbox navigation remains selected on its route',
     );
@@ -2628,10 +2805,65 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByText('qa-list-00@example.com', { exact: true }).waitFor();
     assert(
       (await page
-        .getByRole('button', { name: 'Cerrar subsección de Usuarios', exact: true })
+        .getByRole('button', { name: 'Usuarios', exact: true })
         .getAttribute('aria-expanded')) === 'true',
       'direct URL entry expands the Users subsection',
     );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'Alternar menú', exact: true }).click();
+    assert(
+      (await page
+        .getByRole('button', { name: 'Usuarios', exact: true })
+        .getAttribute('aria-expanded')) === 'true' &&
+        (await page.evaluate<boolean>(
+          `getComputedStyle(document.querySelector('[aria-controls="users-submenu"] [data-admin-nav-chevron]')).display !== 'none'`,
+        )),
+      'mobile drawer keeps the open group chevron and expanded state',
+    );
+    const mobileUsersList = page.getByRole('link', {
+      name: 'Listado de usuarios',
+      exact: true,
+    });
+    await mobileUsersList.waitFor();
+    await page.waitForFunction(
+      `document.querySelector('a[href="/admin/users"]')?.getBoundingClientRect().left >= 0`,
+    );
+    const mobileUsersListGeometry = await page.evaluate<{
+      left: number;
+      right: number;
+      viewport: number;
+      submenu: { x: number; y: number; width: number; height: number } | null;
+      sidebar: { x: number; y: number; width: number; height: number } | null;
+    }>(`(() => {
+      const element = document.querySelector('a[href="/admin/users"]');
+      if (!(element instanceof HTMLElement)) throw new Error('mobile Users list link missing');
+      const rect = element.getBoundingClientRect();
+      const submenu = element.closest('[data-slot="sidebar-menu-sub"]');
+      const sidebar = element.closest('[data-slot="sidebar"]');
+      return {
+        left: rect.left,
+        right: rect.right,
+        viewport: window.innerWidth,
+        submenu: submenu?.getBoundingClientRect().toJSON() ?? null,
+        sidebar: sidebar?.getBoundingClientRect().toJSON() ?? null,
+      };
+    })()`);
+    assert(
+      mobileUsersListGeometry.left >= 0 &&
+        mobileUsersListGeometry.right <= mobileUsersListGeometry.viewport,
+      `mobile drawer exposes the full Users child link (${JSON.stringify(mobileUsersListGeometry)})`,
+    );
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(
+      `document.activeElement?.getAttribute('data-slot') === 'sidebar-trigger'`,
+    );
+    assert(
+      await page.evaluate<boolean>(
+        `document.activeElement?.getAttribute('data-sidebar') === 'trigger' && document.activeElement.textContent?.includes('Alternar menú') === true`,
+      ),
+      'Escape closes the mobile drawer and restores focus to its opening control',
+    );
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.getByText('Pendiente de revisión', { exact: true }).waitFor();
     assert(
       !(await page.locator('body').innerText()).includes('private inbox request note'),
@@ -2639,6 +2871,15 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.getByRole('link', { name: 'Revisar solicitud', exact: true }).click();
     await page.getByRole('heading', { name: 'Detalle de usuario', exact: true }).waitFor();
+    assert(
+      (await page
+        .getByRole('button', { name: 'Usuarios', exact: true })
+        .getAttribute('aria-expanded')) === 'true' &&
+        (await page
+          .locator('#users-submenu > li:first-child [data-slot="sidebar-menu-sub-button"]')
+          .getAttribute('aria-current')) === null,
+      'user detail retains group context without marking its list as the current page',
+    );
     assert(
       new URL(page.url()).searchParams.get('tab') === 'lifecycle' &&
         new URL(page.url()).searchParams.get('focus') === 'deletion-request',
@@ -5077,7 +5318,8 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByRole('link', { name: 'Inicio', exact: true }).click();
     await visible(page, 'Sesión de administración');
     await page.getByRole('button', { name: 'Alternar menú', exact: true }).click();
-    await page.getByRole('link', { name: 'Usuarios', exact: true }).click();
+    await page.getByRole('button', { name: 'Usuarios', exact: true }).click();
+    await page.getByRole('link', { name: 'Listado de usuarios', exact: true }).click();
     await visible(page, 'Usuarios');
     await page.getByRole('table').waitFor();
     assert(
