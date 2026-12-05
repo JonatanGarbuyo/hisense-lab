@@ -1369,6 +1369,50 @@ export async function runAdminBrowserTest(): Promise<void> {
       'History performs a successful fresh query when reopened after reset mutations',
     );
 
+    phase = 'authenticated view content-edge alignment';
+    const policyGeometry = await page.evaluate<{
+      contentWidth: number;
+      policyWidth: number;
+      policyTitleLeft: number;
+    }>(`(() => {
+      const policy = document.querySelector('main[aria-labelledby="password-policy-title"]');
+      const title = document.querySelector('#password-policy-title');
+      const content = policy?.parentElement;
+      if (!(policy instanceof HTMLElement) || !(title instanceof HTMLElement) || !(content instanceof HTMLElement)) {
+        throw new Error('password policy content geometry is unavailable');
+      }
+      return {
+        contentWidth: content.getBoundingClientRect().width,
+        policyWidth: policy.getBoundingClientRect().width,
+        policyTitleLeft: title.getBoundingClientRect().left,
+      };
+    })()`);
+    await page.getByRole('link', { name: 'Administradores', exact: true }).first().click();
+    await page.getByRole('table', { name: 'Listado de administradores', exact: true }).waitFor();
+    const administratorListTitleLeft = await page.evaluate<number>(`(() => {
+      const title = [...document.querySelectorAll('h1, h2')].find((element) =>
+        element.textContent?.trim() === 'Administradores',
+      );
+      if (!(title instanceof HTMLElement)) throw new Error('administrator list title is unavailable');
+      return title.getBoundingClientRect().left;
+    })()`);
+    assert(
+      policyGeometry.contentWidth > policyGeometry.policyWidth &&
+        Math.abs(policyGeometry.policyTitleLeft - administratorListTitleLeft) <= 1,
+      `password policy keeps its max-width and aligns its title with the administrator list (${JSON.stringify({ ...policyGeometry, administratorListTitleLeft })})`,
+    );
+    await page.getByRole('link', { name: 'Política de contraseñas', exact: true }).click();
+    await page.getByText('Reglas vigentes', { exact: true }).waitFor();
+    await page.setViewportSize({ width: 360, height: 740 });
+    const alignedViewsNarrowWidth = await page.evaluate<{ viewport: number; document: number }>(
+      `(() => ({ viewport: window.innerWidth, document: document.documentElement.scrollWidth }))()`,
+    );
+    assert(
+      alignedViewsNarrowWidth.document <= alignedViewsNarrowWidth.viewport,
+      `aligned password policy fits a narrow viewport (${JSON.stringify(alignedViewsNarrowWidth)})`,
+    );
+    await page.setViewportSize({ width: 1280, height: 800 });
+
     await page.goto(`${base}/admin/`);
     await page.reload();
     await visible(page, 'Sesión de administración');
