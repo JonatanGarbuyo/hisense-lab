@@ -113,6 +113,7 @@ function EditorField({
 }
 
 export function PasswordPolicySettings() {
+  const [activePanel, setActivePanel] = useState<'read' | 'edit' | 'history'>('read');
   const query = useQuery({
     queryKey: ['admin', 'settings', 'password-policy'],
     queryFn: ({ signal }) => adminEffectivePasswordPolicy(signal),
@@ -121,7 +122,7 @@ export function PasswordPolicySettings() {
   const historyQuery = useQuery({
     queryKey: ['admin', 'settings', 'password-policy-history'],
     queryFn: ({ signal }) => adminPasswordPolicyHistory(signal),
-    enabled: query.data !== undefined && !query.isError,
+    enabled: activePanel === 'history' && query.data !== undefined && !query.isError,
     retry: false,
   });
   const [draft, setDraft] = useState<AdminPasswordPolicyEditRequest | null>(null);
@@ -290,7 +291,30 @@ export function PasswordPolicySettings() {
             </CardContent>
           </Card>
 
-          {conflict && (
+          <div className="flex flex-wrap gap-2" aria-label="Acciones de política de contraseñas">
+            <Button
+              type="button"
+              variant={activePanel === 'edit' ? 'default' : 'outline'}
+              aria-pressed={activePanel === 'edit'}
+              onClick={() => {
+                setActivePanel((current) => (current === 'edit' ? 'read' : 'edit'));
+              }}
+            >
+              Editar política
+            </Button>
+            <Button
+              type="button"
+              variant={activePanel === 'history' ? 'default' : 'outline'}
+              aria-pressed={activePanel === 'history'}
+              onClick={() => {
+                setActivePanel((current) => (current === 'history' ? 'read' : 'history'));
+              }}
+            >
+              Ver historial
+            </Button>
+          </div>
+
+          {activePanel === 'edit' && conflict && (
             <Alert role="alert" variant="destructive">
               <AlertTitle>La política cambió mientras la editabas</AlertTitle>
               <AlertDescription className="space-y-4">
@@ -321,104 +345,108 @@ export function PasswordPolicySettings() {
             </Alert>
           )}
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Editar política</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                La política guardada se aplicará desde la siguiente solicitud de creación o cambio
-                de contraseña.
-              </p>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              {draft !== null && (
-                <>
-                  <section aria-labelledby="password-policy-length-title" className="space-y-4">
-                    <h2 id="password-policy-length-title" className="text-lg font-medium">
-                      Longitud
-                    </h2>
-                    <div className="grid gap-4 sm:grid-cols-2">{fieldEditor('length')}</div>
-                  </section>
-                  <section
-                    aria-labelledby="password-policy-composition-title"
-                    className="space-y-4"
-                  >
-                    <h2 id="password-policy-composition-title" className="text-lg font-medium">
-                      Composición
-                    </h2>
-                    <div className="grid gap-4 sm:grid-cols-2">{fieldEditor('composition')}</div>
-                  </section>
-                  {saveMessage !== null && <p role="status">{saveMessage}</p>}
-                  <Button
-                    type="button"
-                    onClick={() => void save()}
-                    disabled={!dirty || hasErrors || saving || baseRevision === null}
-                  >
-                    {saving ? 'Guardando…' : 'Guardar cambios'}
-                  </Button>
-                  {query.data.source === 'database' && (
+          {activePanel === 'edit' ? (
+            <Card>
+              <CardHeader>
+                <CardTitle>Editar política</CardTitle>
+                <p className="text-sm text-muted-foreground">
+                  La política guardada se aplicará desde la siguiente solicitud de creación o cambio
+                  de contraseña.
+                </p>
+              </CardHeader>
+              <CardContent className="space-y-6">
+                {draft !== null && (
+                  <>
+                    <section aria-labelledby="password-policy-length-title" className="space-y-4">
+                      <h2 id="password-policy-length-title" className="text-lg font-medium">
+                        Longitud
+                      </h2>
+                      <div className="grid gap-4 sm:grid-cols-2">{fieldEditor('length')}</div>
+                    </section>
+                    <section
+                      aria-labelledby="password-policy-composition-title"
+                      className="space-y-4"
+                    >
+                      <h2 id="password-policy-composition-title" className="text-lg font-medium">
+                        Composición
+                      </h2>
+                      <div className="grid gap-4 sm:grid-cols-2">{fieldEditor('composition')}</div>
+                    </section>
+                    {saveMessage !== null && <p role="status">{saveMessage}</p>}
                     <Button
                       type="button"
-                      variant="outline"
-                      disabled={saving || resetting || resetLoading}
-                      onClick={() => void openResetConfirmation()}
+                      onClick={() => void save()}
+                      disabled={!dirty || hasErrors || saving || baseRevision === null}
                     >
-                      {resetLoading
-                        ? 'Consultando valores del despliegue…'
-                        : 'Volver a los valores del despliegue'}
+                      {saving ? 'Guardando…' : 'Guardar cambios'}
                     </Button>
-                  )}
-                </>
-              )}
-            </CardContent>
-          </Card>
+                    {query.data.source === 'database' && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={saving || resetting || resetLoading}
+                        onClick={() => void openResetConfirmation()}
+                      >
+                        {resetLoading
+                          ? 'Consultando valores del despliegue…'
+                          : 'Volver a los valores del despliegue'}
+                      </Button>
+                    )}
+                  </>
+                )}
+              </CardContent>
+            </Card>
+          ) : null}
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Historial</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                Sólo lectura: quién cambió las reglas y cuándo.
-              </p>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {historyQuery.isPending && <p role="status">Cargando historial…</p>}
-              {historyQuery.isError && (
-                <Alert role="alert" variant="destructive">
-                  <AlertTitle>No pudimos consultar el historial</AlertTitle>
-                  <AlertDescription>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => void historyQuery.refetch()}
-                    >
-                      Reintentar historial
-                    </Button>
-                  </AlertDescription>
-                </Alert>
-              )}
-              {historyQuery.data?.items.length === 0 && <p>Aún no hay cambios guardados.</p>}
-              {historyQuery.data?.items.map((entry, index) => (
-                <article
-                  key={`${entry.revision.toString()}-${entry.changedAt}-${index.toString()}`}
-                  className="rounded-md border p-4"
-                >
-                  <h3 className="font-medium">{entry.actor.name}</h3>
-                  <p className="text-sm text-muted-foreground">
-                    {entry.actor.email} · {new Date(entry.changedAt).toLocaleString()}
-                  </p>
-                  <div className="mt-4 grid gap-4 md:grid-cols-2">
-                    <section>
-                      <h4 className="mb-2 text-sm font-medium">Reglas anteriores</h4>
-                      <PolicyValues policy={entry.previousPolicy} />
-                    </section>
-                    <section>
-                      <h4 className="mb-2 text-sm font-medium">Reglas nuevas</h4>
-                      <PolicyValues policy={entry.policy} />
-                    </section>
-                  </div>
-                </article>
-              ))}
-            </CardContent>
-          </Card>
+          {activePanel === 'history' ? (
+            <Card>
+              <CardHeader>
+                <CardTitle>Historial</CardTitle>
+                <p className="text-sm text-muted-foreground">
+                  Sólo lectura: quién cambió las reglas y cuándo.
+                </p>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {historyQuery.isPending && <p role="status">Cargando historial…</p>}
+                {historyQuery.isError && (
+                  <Alert role="alert" variant="destructive">
+                    <AlertTitle>No pudimos consultar el historial</AlertTitle>
+                    <AlertDescription>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => void historyQuery.refetch()}
+                      >
+                        Reintentar historial
+                      </Button>
+                    </AlertDescription>
+                  </Alert>
+                )}
+                {historyQuery.data?.items.length === 0 && <p>Aún no hay cambios guardados.</p>}
+                {historyQuery.data?.items.map((entry, index) => (
+                  <article
+                    key={`${entry.revision.toString()}-${entry.changedAt}-${index.toString()}`}
+                    className="rounded-md border p-4"
+                  >
+                    <h3 className="font-medium">{entry.actor.name}</h3>
+                    <p className="text-sm text-muted-foreground">
+                      {entry.actor.email} · {new Date(entry.changedAt).toLocaleString()}
+                    </p>
+                    <div className="mt-4 grid gap-4 md:grid-cols-2">
+                      <section>
+                        <h4 className="mb-2 text-sm font-medium">Reglas anteriores</h4>
+                        <PolicyValues policy={entry.previousPolicy} />
+                      </section>
+                      <section>
+                        <h4 className="mb-2 text-sm font-medium">Reglas nuevas</h4>
+                        <PolicyValues policy={entry.policy} />
+                      </section>
+                    </div>
+                  </article>
+                ))}
+              </CardContent>
+            </Card>
+          ) : null}
         </>
       )}
       <Dialog

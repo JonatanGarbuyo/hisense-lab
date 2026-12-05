@@ -9,6 +9,7 @@ import {
   LinkBase,
   useMatch,
 } from "ra-core";
+import { useLocation } from "react-router";
 import {
   Sidebar,
   SidebarContent,
@@ -156,12 +157,22 @@ export const ResourceMenuItem = ({
     type: "list",
   });
   const match = useMatch({ path: to, end: false });
+  const location = useLocation();
   const deletionInboxMatch = useMatch({ path: "/users/deletion-requests", end: true });
+  const isAdministratorInvitationsActive = location.pathname.endsWith(
+    "/administrators/invitations",
+  );
   const isDeletionInboxActive = !!deletionInboxMatch;
   const [usersSubmenuOpen, setUsersSubmenuOpen] = useState(isDeletionInboxActive);
+  const [administratorsSubmenuOpen, setAdministratorsSubmenuOpen] = useState(
+    isAdministratorInvitationsActive,
+  );
   useEffect(() => {
     setUsersSubmenuOpen(isDeletionInboxActive);
   }, [isDeletionInboxActive]);
+  useEffect(() => {
+    setAdministratorsSubmenuOpen(isAdministratorInvitationsActive);
+  }, [isAdministratorInvitationsActive]);
 
   if (isPending) {
     return <Skeleton className="h-8 w-full" />;
@@ -203,6 +214,38 @@ export const ResourceMenuItem = ({
                 aria-current={deletionInboxMatch ? "page" : undefined}
               >
                 Solicitudes de eliminación
+              </SidebarMenuSubButton>
+            </SidebarMenuSubItem>
+          </SidebarMenuSub>
+        </>
+      ) : null}
+      {name === "administrators" ? (
+        <>
+          <SidebarMenuAction
+            type="button"
+            aria-label={`${administratorsSubmenuOpen ? "Cerrar" : "Abrir"} subsección de Administradores`}
+            aria-expanded={administratorsSubmenuOpen}
+            aria-controls="administrator-invitations-submenu"
+            onClick={() => setAdministratorsSubmenuOpen((open) => !open)}
+          >
+            {administratorsSubmenuOpen ? (
+              <ChevronDown aria-hidden="true" />
+            ) : (
+              <ChevronRight aria-hidden="true" />
+            )}
+          </SidebarMenuAction>
+          <SidebarMenuSub
+            id="administrator-invitations-submenu"
+            className={administratorsSubmenuOpen ? undefined : "hidden"}
+          >
+            <SidebarMenuSubItem>
+              <SidebarMenuSubButton
+                className="h-auto min-h-7 items-start overflow-visible whitespace-normal break-words py-1 leading-5"
+                render={<LinkBase to="/administrators/invitations" onClick={onClick} />}
+                isActive={isAdministratorInvitationsActive}
+                aria-current={isAdministratorInvitationsActive ? "page" : undefined}
+              >
+                Invitaciones
               </SidebarMenuSubButton>
             </SidebarMenuSubItem>
           </SidebarMenuSub>
