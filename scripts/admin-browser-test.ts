@@ -1001,6 +1001,16 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByText('Correo verificado', { exact: true }).waitFor();
     phase = 'password policy cached refetch failure and retry';
     let passwordPolicyReads = 0;
+    let passwordPolicyHistoryReads = 0;
+    const historyReadCount = () => passwordPolicyHistoryReads;
+    page.on('request', (request) => {
+      if (
+        request.method() === 'GET' &&
+        new URL(request.url()).pathname === '/v1/admin/settings/password-policy/history'
+      ) {
+        passwordPolicyHistoryReads += 1;
+      }
+    });
     let releasePolicyFailure!: () => void;
     let markPolicyFailureStarted!: () => void;
     const policyFailureGate = new Promise<void>((resolve) => {
@@ -1036,6 +1046,7 @@ export async function runAdminBrowserTest(): Promise<void> {
         (await page.getByRole('heading', { name: 'Historial', exact: true }).count()) === 0,
       'password policy initially shows read-only values and explicit edit/history actions only',
     );
+    assert(historyReadCount() === 0, 'opening password policy does not query history');
     await page.getByRole('link', { name: 'Inicio', exact: true }).click();
     await visible(page, 'Sesión de administración');
     await page.getByRole('link', { name: 'Política de contraseñas', exact: true }).click();
@@ -1100,13 +1111,28 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByText('Cambios guardados.', { exact: true }).waitFor();
     await page.getByText('Origen: Política guardada en D1', { exact: true }).waitFor();
     assert(
+      historyReadCount() === 0,
+      `saving policy outside History does not query history (${String(historyReadCount())} requests)`,
+    );
+    assert(
       (await page.getByText('Reglas anteriores', { exact: true }).count()) === 0,
       'saving the policy does not open history implicitly',
     );
+    const firstHistoryResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/v1/admin/settings/password-policy/history' &&
+        response.request().method() === 'GET',
+    );
     await page.getByRole('button', { name: 'Ver historial', exact: true }).click();
-    await page.getByText('Reglas anteriores', { exact: true }).waitFor();
-    await page.getByText('Reglas nuevas', { exact: true }).waitFor();
+    await firstHistoryResponse;
+    await page.getByRole('heading', { name: 'Reglas anteriores', exact: true }).first().waitFor();
+    await page.getByRole('heading', { name: 'Reglas nuevas', exact: true }).first().waitFor();
     await page.getByText('QA Administrator', { exact: true }).waitFor();
+    const firstHistoryArticleCount = await page.locator('article').count();
+    assert(
+      historyReadCount() === 1 && firstHistoryArticleCount > 0,
+      'opening History makes one real history query and renders its response',
+    );
 
     const administratorCookies = await context.cookies(`${base}/v1/admin/me`);
     const administratorCookie = administratorCookies
@@ -1203,8 +1229,26 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.getByRole('button', { name: 'Guardar cambios', exact: true }).click();
     await page.getByText('Cambios guardados.', { exact: true }).waitFor();
     assert(saveAttemptCount() === 3, 'the reviewed draft is saved only after explicit submission');
+    assert(
+      historyReadCount() === 1,
+      'a successful save while History is closed does not fetch history',
+    );
+    const refreshedHistoryResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/v1/admin/settings/password-policy/history' &&
+        response.request().method() === 'GET',
+    );
+    await page.getByRole('button', { name: 'Ver historial', exact: true }).click();
+    await refreshedHistoryResponse;
+    await page.getByRole('heading', { name: 'Reglas anteriores', exact: true }).first().waitFor();
+    assert(
+      historyReadCount() === 2 &&
+        (await page.locator('article').count()) > firstHistoryArticleCount,
+      'reopening History after a successful save fetches and renders updated cached history',
+    );
 
     phase = 'password policy reset confirmation and conflict';
+    await page.getByRole('button', { name: 'Editar política', exact: true }).click();
     let policyResetAttempts = 0;
     const resetAttemptCount = () => policyResetAttempts;
     page.on('request', (request) => {
@@ -1284,6 +1328,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       .waitFor();
     await resetDialog.waitFor({ state: 'hidden' });
     assert(resetAttemptCount() === 1, 'a stale reset is attempted once without automatic retry');
+    assert(historyReadCount() === 2, 'a reset conflict outside History does not fetch history');
     await page.getByText('Origen: Política guardada en D1', { exact: true }).waitFor();
 
     await resetTrigger.click();
@@ -1295,6 +1340,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       .waitFor();
     await page.getByText('Origen: Configuración del despliegue', { exact: true }).waitFor();
     assert(resetAttemptCount() === 2, 'reset happens only after an explicit fresh confirmation');
+    assert(historyReadCount() === 2, 'a successful reset outside History does not fetch history');
     const policyAfterReset = await http('/v1/admin/settings/password-policy', {
       headers: { cookie: administratorCookie },
     });
@@ -1310,6 +1356,17 @@ export async function runAdminBrowserTest(): Promise<void> {
         'minLength' in inheritedPolicy.policy &&
         inheritedPolicy.policy.minLength === 8,
       'confirmed reset applies the deployment policy',
+    );
+    const historyAfterResetResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/v1/admin/settings/password-policy/history' &&
+        response.request().method() === 'GET',
+    );
+    await page.getByRole('button', { name: 'Ver historial', exact: true }).click();
+    const historyAfterReset = await historyAfterResetResponse;
+    assert(
+      historyReadCount() === 3 && historyAfterReset.status() === 200,
+      'History performs a successful fresh query when reopened after reset mutations',
     );
 
     await page.goto(`${base}/admin/`);

@@ -122,7 +122,7 @@ export function PasswordPolicySettings() {
   const historyQuery = useQuery({
     queryKey: ['admin', 'settings', 'password-policy-history'],
     queryFn: ({ signal }) => adminPasswordPolicyHistory(signal),
-    enabled: activePanel === 'history' && query.data !== undefined && !query.isError,
+    enabled: false,
     retry: false,
   });
   const [draft, setDraft] = useState<AdminPasswordPolicyEditRequest | null>(null);
@@ -169,7 +169,7 @@ export function PasswordPolicySettings() {
       setBaseRevision(saved.revision);
       setConflict(false);
       setSaveMessage(saved.changed ? 'Cambios guardados.' : 'La política ya tenía esos valores.');
-      await Promise.all([query.refetch(), historyQuery.refetch()]);
+      await query.refetch();
     } catch (error) {
       if (error instanceof ApiError && error.code === 'stale-revision') {
         setConflict(true);
@@ -213,7 +213,7 @@ export function PasswordPolicySettings() {
       setResetOpen(false);
       setResetPreview(null);
       setResetNotice('La política volvió a los valores del despliegue.');
-      await Promise.all([query.refetch(), historyQuery.refetch()]);
+      await query.refetch();
     } catch (error) {
       if (error instanceof ApiError && error.code === 'stale-revision') {
         setResetOpen(false);
@@ -221,7 +221,7 @@ export function PasswordPolicySettings() {
         setResetNotice(
           'La política o los valores del despliegue cambiaron. La versión vigente se recargó; vuelve a revisar y confirmar el restablecimiento.',
         );
-        await Promise.all([query.refetch(), historyQuery.refetch()]);
+        await query.refetch();
       } else {
         setResetError('No pudimos restablecer la política. No se aplicaron cambios.');
       }
@@ -307,7 +307,12 @@ export function PasswordPolicySettings() {
               variant={activePanel === 'history' ? 'default' : 'outline'}
               aria-pressed={activePanel === 'history'}
               onClick={() => {
-                setActivePanel((current) => (current === 'history' ? 'read' : 'history'));
+                if (activePanel === 'history') {
+                  setActivePanel('read');
+                  return;
+                }
+                setActivePanel('history');
+                void historyQuery.refetch();
               }}
             >
               Ver historial
@@ -407,7 +412,9 @@ export function PasswordPolicySettings() {
                 </p>
               </CardHeader>
               <CardContent className="space-y-4">
-                {historyQuery.isPending && <p role="status">Cargando historial…</p>}
+                {(historyQuery.isPending || historyQuery.isFetching) && (
+                  <p role="status">Cargando historial…</p>
+                )}
                 {historyQuery.isError && (
                   <Alert role="alert" variant="destructive">
                     <AlertTitle>No pudimos consultar el historial</AlertTitle>
@@ -422,28 +429,31 @@ export function PasswordPolicySettings() {
                     </AlertDescription>
                   </Alert>
                 )}
-                {historyQuery.data?.items.length === 0 && <p>Aún no hay cambios guardados.</p>}
-                {historyQuery.data?.items.map((entry, index) => (
-                  <article
-                    key={`${entry.revision.toString()}-${entry.changedAt}-${index.toString()}`}
-                    className="rounded-md border p-4"
-                  >
-                    <h3 className="font-medium">{entry.actor.name}</h3>
-                    <p className="text-sm text-muted-foreground">
-                      {entry.actor.email} · {new Date(entry.changedAt).toLocaleString()}
-                    </p>
-                    <div className="mt-4 grid gap-4 md:grid-cols-2">
-                      <section>
-                        <h4 className="mb-2 text-sm font-medium">Reglas anteriores</h4>
-                        <PolicyValues policy={entry.previousPolicy} />
-                      </section>
-                      <section>
-                        <h4 className="mb-2 text-sm font-medium">Reglas nuevas</h4>
-                        <PolicyValues policy={entry.policy} />
-                      </section>
-                    </div>
-                  </article>
-                ))}
+                {!historyQuery.isFetching && historyQuery.data?.items.length === 0 && (
+                  <p>Aún no hay cambios guardados.</p>
+                )}
+                {!historyQuery.isFetching &&
+                  historyQuery.data?.items.map((entry, index) => (
+                    <article
+                      key={`${entry.revision.toString()}-${entry.changedAt}-${index.toString()}`}
+                      className="rounded-md border p-4"
+                    >
+                      <h3 className="font-medium">{entry.actor.name}</h3>
+                      <p className="text-sm text-muted-foreground">
+                        {entry.actor.email} · {new Date(entry.changedAt).toLocaleString()}
+                      </p>
+                      <div className="mt-4 grid gap-4 md:grid-cols-2">
+                        <section>
+                          <h4 className="mb-2 text-sm font-medium">Reglas anteriores</h4>
+                          <PolicyValues policy={entry.previousPolicy} />
+                        </section>
+                        <section>
+                          <h4 className="mb-2 text-sm font-medium">Reglas nuevas</h4>
+                          <PolicyValues policy={entry.policy} />
+                        </section>
+                      </div>
+                    </article>
+                  ))}
               </CardContent>
             </Card>
           ) : null}
