@@ -19,7 +19,6 @@ import {
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
-  SidebarMenuAction,
   SidebarMenuItem,
   SidebarMenuSub,
   SidebarMenuSubButton,
@@ -167,22 +166,25 @@ export const ResourceMenuItem = ({
     type: "list",
   });
   const match = useMatch({ path: to, end: false });
+  const listMatch = useMatch({ path: to, end: true });
   const location = useLocation();
   const deletionInboxMatch = useMatch({ path: "/users/deletion-requests", end: true });
-  const isAdministratorInvitationsActive = location.pathname.endsWith(
-    "/administrators/invitations",
-  );
-  const isDeletionInboxActive = !!deletionInboxMatch;
-  const [usersSubmenuOpen, setUsersSubmenuOpen] = useState(isDeletionInboxActive);
-  const [administratorsSubmenuOpen, setAdministratorsSubmenuOpen] = useState(
-    isAdministratorInvitationsActive,
-  );
+  const administratorInvitationsMatch = useMatch({
+    path: "/administrators/invitations",
+    end: true,
+  });
+  const isUsersResource = name === "users";
+  const isAdministratorsResource = name === "administrators";
+  const hasSubmenu = isUsersResource || isAdministratorsResource;
+  const submenuId = isUsersResource ? "users-submenu" : "administrators-submenu";
+  const isResourceRouteActive = match !== null;
+  const submenuOpenRoute = isResourceRouteActive ||
+    (isUsersResource && deletionInboxMatch !== null) ||
+    (isAdministratorsResource && administratorInvitationsMatch !== null);
+  const [submenuOpen, setSubmenuOpen] = useState(submenuOpenRoute);
   useEffect(() => {
-    setUsersSubmenuOpen(isDeletionInboxActive);
-  }, [isDeletionInboxActive]);
-  useEffect(() => {
-    setAdministratorsSubmenuOpen(isAdministratorInvitationsActive);
-  }, [isAdministratorInvitationsActive]);
+    setSubmenuOpen(submenuOpenRoute);
+  }, [location.pathname, submenuOpenRoute]);
 
   if (isPending) {
     return <Skeleton className="h-8 w-full" />;
@@ -193,10 +195,17 @@ export const ResourceMenuItem = ({
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
-        render={
-          <LinkBase to={to} state={{ _scrollToTop: true }} onClick={onClick} />
-        }
-        isActive={!!match}
+        {...(hasSubmenu
+          ? {
+              type: "button" as const,
+              "aria-expanded": submenuOpen,
+              "aria-controls": submenuId,
+              onClick: () => setSubmenuOpen((open) => !open),
+            }
+          : {
+              render: <LinkBase to={to} state={{ _scrollToTop: true }} onClick={onClick} />,
+            })}
+        isActive={isResourceRouteActive}
       >
         {name === "users" ? (
           <Users data-admin-nav-icon="users" aria-hidden="true" />
@@ -209,67 +218,48 @@ export const ResourceMenuItem = ({
         ) : (
           <List />
         )}
-        {getResourceLabel(name, 2)}
+        <span className="min-w-0 flex-1 truncate">{getResourceLabel(name, 2)}</span>
+        {hasSubmenu ? (submenuOpen ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />) : null}
       </SidebarMenuButton>
-      {name === "users" ? (
-        <>
-          <SidebarMenuAction
-            type="button"
-            aria-label={`${usersSubmenuOpen ? "Cerrar" : "Abrir"} subsección de Usuarios`}
-            aria-expanded={usersSubmenuOpen}
-            aria-controls="users-deletion-submenu"
-            onClick={() => setUsersSubmenuOpen((open) => !open)}
-          >
-            {usersSubmenuOpen ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
-          </SidebarMenuAction>
-          <SidebarMenuSub
-            id="users-deletion-submenu"
-            className={usersSubmenuOpen ? undefined : "hidden"}
-          >
-            <SidebarMenuSubItem>
-              <SidebarMenuSubButton
-                className="h-auto min-h-7 items-start overflow-visible whitespace-normal break-words py-1 leading-5"
-                render={<LinkBase to="/users/deletion-requests" onClick={onClick} />}
-                isActive={!!deletionInboxMatch}
-                aria-current={deletionInboxMatch ? "page" : undefined}
-              >
-                Solicitudes de eliminación
-              </SidebarMenuSubButton>
-            </SidebarMenuSubItem>
-          </SidebarMenuSub>
-        </>
-      ) : null}
-      {name === "administrators" ? (
-        <>
-          <SidebarMenuAction
-            type="button"
-            aria-label={`${administratorsSubmenuOpen ? "Cerrar" : "Abrir"} subsección de Administradores`}
-            aria-expanded={administratorsSubmenuOpen}
-            aria-controls="administrator-invitations-submenu"
-            onClick={() => setAdministratorsSubmenuOpen((open) => !open)}
-          >
-            {administratorsSubmenuOpen ? (
-              <ChevronDown aria-hidden="true" />
-            ) : (
-              <ChevronRight aria-hidden="true" />
-            )}
-          </SidebarMenuAction>
-          <SidebarMenuSub
-            id="administrator-invitations-submenu"
-            className={administratorsSubmenuOpen ? undefined : "hidden"}
-          >
-            <SidebarMenuSubItem>
-              <SidebarMenuSubButton
-                className="h-auto min-h-7 items-start overflow-visible whitespace-normal break-words py-1 leading-5"
-                render={<LinkBase to="/administrators/invitations" onClick={onClick} />}
-                isActive={isAdministratorInvitationsActive}
-                aria-current={isAdministratorInvitationsActive ? "page" : undefined}
-              >
-                Invitaciones
-              </SidebarMenuSubButton>
-            </SidebarMenuSubItem>
-          </SidebarMenuSub>
-        </>
+      {hasSubmenu ? (
+        <SidebarMenuSub
+          id={submenuId}
+          className={submenuOpen ? "group-data-[collapsible=icon]:absolute group-data-[collapsible=icon]:left-full group-data-[collapsible=icon]:top-0 group-data-[collapsible=icon]:z-50 group-data-[collapsible=icon]:ml-2 group-data-[collapsible=icon]:w-56 group-data-[collapsible=icon]:rounded-md group-data-[collapsible=icon]:border group-data-[collapsible=icon]:bg-sidebar group-data-[collapsible=icon]:p-2 group-data-[collapsible=icon]:shadow-md" : "hidden"}
+        >
+          <SidebarMenuSubItem>
+            <SidebarMenuSubButton
+              className="h-auto min-h-8 items-start overflow-visible whitespace-normal break-words py-1 leading-5"
+              render={<LinkBase to={to} state={{ _scrollToTop: true }} onClick={onClick} />}
+              isActive={isResourceRouteActive}
+              aria-current={listMatch ? "page" : undefined}
+            >
+              {isUsersResource ? "Listado de usuarios" : "Listado de administradores"}
+            </SidebarMenuSubButton>
+          </SidebarMenuSubItem>
+          <SidebarMenuSubItem>
+            <SidebarMenuSubButton
+              className="h-auto min-h-8 items-start overflow-visible whitespace-normal break-words py-1 leading-5"
+              render={
+                <LinkBase
+                  to={isUsersResource ? "/users/deletion-requests" : "/administrators/invitations"}
+                  onClick={onClick}
+                />
+              }
+              isActive={isUsersResource ? !!deletionInboxMatch : !!administratorInvitationsMatch}
+              aria-current={
+                isUsersResource
+                  ? deletionInboxMatch
+                    ? "page"
+                    : undefined
+                  : administratorInvitationsMatch
+                    ? "page"
+                    : undefined
+              }
+            >
+              {isUsersResource ? "Solicitudes de eliminación" : "Invitaciones"}
+            </SidebarMenuSubButton>
+          </SidebarMenuSubItem>
+        </SidebarMenuSub>
       ) : null}
     </SidebarMenuItem>
   );
