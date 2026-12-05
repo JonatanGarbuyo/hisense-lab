@@ -84,6 +84,16 @@ and commits identity removal, Event Ledger redaction and a detached minimum
 receipt atomically in D1. Production erasure and erasure involving any photo
 object are outside this operation.
 
+### Deleted Reader Audit Reference
+
+The original internal Reader ID retained exclusively so authorized
+Administrators can correlate redacted lifecycle events and the completion event
+in Audit. It is not anonymization or identity restoration. No email, Google
+subject, request correlation, notes or identifying metadata are retained for
+this purpose. Previously redacted events stay without an ID, and a new Reader
+never inherits the deleted Reader's history. A deleted Reader has no detail
+link; the reference is available only within the existing Audit permissions.
+
 ### Auth Policy
 
 Deployment-level configuration that controls supported authentication behaviour without exposing Better Auth configuration directly to feature code. It includes registration and email/password enablement, required email verification, password creation requirements, recognized social-provider catalog entries, and auth/session lifetimes. Catalog entries support provider recognition and display only; they do not establish an application-owned social login capability. A complete application-owned password-policy override may be stored in D1 for the deployment and takes precedence over deployment-configured password requirements; without it, those requirements are inherited. An active Administrator can save a complete override against its current revision; effective changes and their private audit events are atomic, while no-op saves create no revision. Password creation requirements apply to registration, reset and administrator credential creation, not login. The initial deployment requires verified email before login succeeds.

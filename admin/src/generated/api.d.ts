@@ -1854,7 +1854,7 @@ export interface components {
             actor: {
                 id?: string;
                 /** @enum {string} */
-                realm: "administrator" | "anonymous";
+                realm: "administrator" | "anonymous" | "reader";
             };
             subject: {
                 id: string;
@@ -1863,7 +1863,8 @@ export interface components {
             } | null;
             /** @enum {string} */
             result: "success" | "failure";
-            requestId: string;
+            requestId: string | null;
+            deletedReaderId: string | null;
             problemCode: components["schemas"]["AdminAuditProblemCode"];
             metadata: components["schemas"]["AdminAuditMetadata"];
         };
@@ -4354,6 +4355,8 @@ export interface operations {
                 cursor?: string;
                 /** @description Filter by opaque Administrator actor ID. */
                 actorId?: string;
+                /** @description Filter by exact internal ID of a deleted Reader in Audit. */
+                readerId?: string;
                 /** @description Filter by versioned Event Ledger type. */
                 action?: string;
                 result?: "success" | "failure";

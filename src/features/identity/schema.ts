@@ -311,6 +311,17 @@ export const readerErasureReceipt = sqliteTable(
   ],
 );
 
+// Per-event correlation for Audit Admin only. Event Ledger rows remain
+// redacted; this relation retains no data other than the original Reader ID.
+export const readerErasureAuditReference = sqliteTable(
+  'reader_erasure_audit_reference',
+  {
+    eventId: text('event_id').primaryKey(),
+    readerId: text('reader_id').notNull(),
+  },
+  (table) => [index('reader_erasure_audit_reference_reader_idx').on(table.readerId)],
+);
+
 export const readerGoogleLoginAttempt = sqliteTable(
   'reader_google_login_attempt',
   {

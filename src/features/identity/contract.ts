@@ -593,6 +593,13 @@ export const AdminAuditEventsQuerySchema = z
       .max(128)
       .optional()
       .openapi({ description: 'Filter by opaque Administrator actor ID.' }),
+    readerId: z
+      .string()
+      .min(1)
+      .max(128)
+      .regex(/^[A-Za-z0-9_-]+$/)
+      .optional()
+      .openapi({ description: 'Filter by exact internal ID of a deleted Reader in Audit.' }),
     action: z
       .string()
       .trim()
@@ -634,7 +641,7 @@ export const AdminAuditEventSchema = z
     actor: z
       .object({
         id: z.string().min(1).max(128).optional(),
-        realm: z.enum(['administrator', 'anonymous']),
+        realm: z.enum(['administrator', 'anonymous', 'reader']),
       })
       .strict(),
     subject: z
@@ -645,7 +652,8 @@ export const AdminAuditEventSchema = z
       .strict()
       .nullable(),
     result: z.enum(['success', 'failure']),
-    requestId: z.string().min(1).max(128),
+    requestId: z.string().min(1).max(128).nullable(),
+    deletedReaderId: z.string().min(1).max(128).nullable(),
     problemCode: AdminAuditProblemCodeSchema.nullable(),
     metadata: AdminAuditMetadataSchema.nullable(),
   })

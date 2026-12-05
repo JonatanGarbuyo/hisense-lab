@@ -158,7 +158,9 @@ function UserSummary({
               detail={record.emailVerified ? 'Correo verificado' : 'Correo sin verificar'}
             />
             <SummaryRow label="Estado de la cuenta" value={accessState} />
-            <SummaryRow label="Solicitud de eliminación" value={deletionState} />
+            {record.deletionState !== null ? (
+              <SummaryRow label="Solicitud de eliminación" value={deletionState} />
+            ) : null}
             <SummaryRow
               label="Acceso efectivo"
               value={effectiveAccess}

@@ -1884,7 +1884,8 @@
                 "type": "string",
                 "enum": [
                   "administrator",
-                  "anonymous"
+                  "anonymous",
+                  "reader"
                 ]
               }
             },
@@ -1926,7 +1927,18 @@
             ]
           },
           "requestId": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "deletedReaderId": {
+            "type": [
+              "string",
+              "null"
+            ],
             "minLength": 1,
             "maxLength": 128
           },
@@ -1946,6 +1958,7 @@
           "subject",
           "result",
           "requestId",
+          "deletedReaderId",
           "problemCode",
           "metadata"
         ],
@@ -6243,6 +6256,19 @@
             "required": false,
             "description": "Filter by opaque Administrator actor ID.",
             "name": "actorId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "Filter by exact internal ID of a deleted Reader in Audit."
+            },
+            "required": false,
+            "description": "Filter by exact internal ID of a deleted Reader in Audit.",
+            "name": "readerId",
             "in": "query"
           },
           {

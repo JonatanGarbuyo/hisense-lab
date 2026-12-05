@@ -240,6 +240,7 @@ beforeEach(async () => {
     cursor = page.cursor;
   }
   await workerEnv.DB.batch([
+    workerEnv.DB.prepare('DELETE FROM reader_erasure_audit_reference'),
     workerEnv.DB.prepare('DELETE FROM reader_erasure_receipt'),
     workerEnv.DB.prepare('DELETE FROM reader_deletion_request'),
     workerEnv.DB.prepare('DELETE FROM identity_event'),
@@ -1619,6 +1620,48 @@ describe('Reader deletion-request HTTP workflow', () => {
       request_id: '[redacted]',
       metadata: null,
     });
+    const auditReferenceRows = await workerEnv.DB.prepare(
+      `SELECT reference.event_id, reference.reader_id, event.type
+       FROM reader_erasure_audit_reference AS reference
+       JOIN identity_event AS event ON event.id = reference.event_id
+       WHERE reference.reader_id = ?`,
+    )
+      .bind(reader.id)
+      .all<{ event_id: string; reader_id: string; type: string }>();
+    expect(auditReferenceRows.results.map(({ reader_id }) => reader_id)).toEqual(
+      auditReferenceRows.results.map(() => reader.id),
+    );
+    expect(auditReferenceRows.results.map(({ type }) => type)).toContain(
+      'reader-erasure-completed',
+    );
+    expect(JSON.stringify(auditReferenceRows.results)).not.toContain('erasure-reader@example.com');
+    expect(JSON.stringify(auditReferenceRows.results)).not.toContain(googleSubject);
+    const deletedReaderAudit = await request(
+      `/v1/admin/audit-events?readerId=${encodeURIComponent(reader.id)}`,
+      'GET',
+      { cookie: administratorCookie },
+    );
+    expect(deletedReaderAudit.status).toBe(200);
+    const deletedAuditItems = (await deletedReaderAudit.json()) as {
+      items: { type: string; deletedReaderId: string | null; requestId: string | null }[];
+    };
+    expect(deletedAuditItems.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'reader-erasure-completed',
+          deletedReaderId: reader.id,
+          requestId: null,
+        }),
+        expect.objectContaining({
+          type: 'deletion-requested',
+          deletedReaderId: reader.id,
+          requestId: null,
+        }),
+      ]),
+    );
+    expect(JSON.stringify(deletedAuditItems)).not.toContain('erasure-reader@example.com');
+    expect(JSON.stringify(deletedAuditItems)).not.toContain(googleSubject);
+    expect(JSON.stringify(deletedAuditItems)).not.toContain('approved and erased');
     const unrelatedEvent = await workerEnv.DB.prepare(
       'SELECT actor_id, subject_id, metadata FROM identity_event WHERE id = ?',
     )
@@ -1631,6 +1674,13 @@ describe('Reader deletion-request HTTP workflow', () => {
     });
     const replacement = await registerReader('erasure-reader@example.com');
     expect(replacement.id).not.toBe(reader.id);
+    const replacementAudit = await request(
+      `/v1/admin/audit-events?readerId=${encodeURIComponent(replacement.id)}`,
+      'GET',
+      { cookie: administratorCookie },
+    );
+    expect(replacementAudit.status).toBe(200);
+    expect(await replacementAudit.json()).toEqual({ items: [], nextCursor: null });
     const replacementMe = await request('/v1/me', 'GET', { cookie: replacement.cookie });
     expect(replacementMe.status).toBe(200);
     expect(await replacementMe.json()).toMatchObject({
@@ -1829,6 +1879,15 @@ describe('Reader deletion-request HTTP workflow', () => {
       await workerEnv.DB.prepare('SELECT count(*) AS count FROM reader_erasure_receipt').first<{
         count: number;
       }>(),
+    ).toEqual({ count: 1 });
+    expect(
+      await workerEnv.DB.prepare(
+        `SELECT count(*) AS count FROM reader_erasure_audit_reference AS reference
+         JOIN identity_event AS event ON event.id = reference.event_id
+         WHERE reference.reader_id = ? AND event.type = 'reader-erasure-completed'`,
+      )
+        .bind(reader.id)
+        .first<{ count: number }>(),
     ).toEqual({ count: 1 });
     expect(
       await workerEnv.DB.prepare('SELECT id FROM user WHERE id = ?').bind(reader.id).first(),
