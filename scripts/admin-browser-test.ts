@@ -2027,6 +2027,208 @@ export async function runAdminBrowserTest(): Promise<void> {
     );
     await page.goto(`${base}/admin/`);
     await page.getByText('1 solicitud pendiente', { exact: true }).waitFor();
+    let resolveInboxRequest!: () => void;
+    let releaseInboxRequest!: () => void;
+    const inboxRequestStarted = new Promise<void>((resolve) => {
+      resolveInboxRequest = resolve;
+    });
+    const inboxRequestGate = new Promise<void>((resolve) => {
+      releaseInboxRequest = resolve;
+    });
+    await page.route('**/v1/admin/deletion-requests*', async (route) => {
+      resolveInboxRequest();
+      await inboxRequestGate;
+      await route.continue();
+    });
+    await page.reload();
+    await inboxRequestStarted;
+    await page.getByText('Cargando solicitudes…', { exact: true }).waitFor();
+    releaseInboxRequest();
+    await page.getByText('1 solicitud pendiente', { exact: true }).waitFor();
+    await page.unroute('**/v1/admin/deletion-requests*');
+    await page.route('**/v1/admin/deletion-requests*', async (route) => {
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/problem+json',
+        body: JSON.stringify({ status: 503, code: 'internal-error' }),
+      });
+    });
+    await page.reload();
+    await page
+      .getByRole('alert')
+      .getByText('No pudimos cargar el contador de solicitudes.')
+      .waitFor();
+    await page.getByRole('link', { name: 'Abrir bandeja de solicitudes', exact: true }).waitFor();
+    await page.unroute('**/v1/admin/deletion-requests*');
+    await page.route('**/v1/admin/deletion-requests*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ...inboxPendingPayload, items: [], total: 0, pendingCount: 0 }),
+      });
+    });
+    await page.reload();
+    await page.getByText('No hay solicitudes pendientes de revisión.', { exact: true }).waitFor();
+    await page.unroute('**/v1/admin/deletion-requests*');
+    await page.reload();
+    await page.getByText('1 solicitud pendiente', { exact: true }).waitFor();
+    const usersSubmenuToggle = page.getByRole('button', {
+      name: 'Abrir subsección de Usuarios',
+      exact: true,
+    });
+    assert(
+      (await page
+        .getByRole('link', { name: 'Solicitudes de eliminación', exact: true })
+        .count()) === 0,
+      'Users subsection starts collapsed away from its route',
+    );
+    assert(
+      (await page
+        .getByRole('heading', { name: 'Sesión de administración', exact: true })
+        .count()) === 1 &&
+        (await page.getByRole('heading', { name: 'Requiere atención', exact: true }).count()) ===
+          1 &&
+        (await page
+          .getByRole('heading', { name: 'Requiere atención', exact: true })
+          .locator('xpath=..')
+          .getAttribute('aria-labelledby')) === 'attention-title',
+      'attention card is a sibling of the Administrator summary card',
+    );
+    const desktopCards = await page.evaluate<{
+      summary: { x: number; y: number; width: number; bottom: number };
+      attention: { x: number; y: number; width: number; bottom: number };
+      sameParent: boolean;
+    }>(`(() => {
+      const summary = document.querySelector('[aria-labelledby="identity-title"]');
+      const attention = document.querySelector('[aria-labelledby="attention-title"]');
+      const rect = (node) => {
+        const { x, y, width, bottom } = node.getBoundingClientRect();
+        return { x, y, width, bottom };
+      };
+      return {
+        summary: rect(summary),
+        attention: rect(attention),
+        sameParent: summary.parentElement === attention.parentElement,
+      };
+    })()`);
+    assert(
+      desktopCards.sameParent && desktopCards.attention.y >= desktopCards.summary.bottom,
+      'desktop home renders attention beneath the Administrator summary in a sibling card',
+    );
+    const desktopWidth = page.viewportSize()?.width ?? 1280;
+    await page.setViewportSize({ width: 360, height: 740 });
+    const narrowLayout = await page.evaluate<{
+      viewport: number;
+      document: number;
+      cardsFit: boolean;
+    }>(
+      `(() => ({
+        viewport: window.innerWidth,
+        document: document.documentElement.scrollWidth,
+        cardsFit: [...document.querySelectorAll('[aria-labelledby="identity-title"], [aria-labelledby="attention-title"]')]
+          .every(node => node.getBoundingClientRect().right <= window.innerWidth + 1),
+      }))()`,
+    );
+    assert(
+      narrowLayout.cardsFit,
+      `both home cards remain within the 360px viewport (${JSON.stringify(narrowLayout)})`,
+    );
+    await page.setViewportSize({ width: desktopWidth, height: 800 });
+    const zoomSession = await page.context().newCDPSession(page);
+    await zoomSession.send('Emulation.setDeviceMetricsOverride', {
+      width: Math.floor(desktopWidth / 2),
+      height: 400,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    const zoomEquivalentLayout = await page.evaluate<{
+      viewport: number;
+      document: number;
+      cardsFit: boolean;
+      devicePixelRatio: number;
+    }>(`(() => ({
+      viewport: window.innerWidth,
+      document: document.documentElement.scrollWidth,
+      devicePixelRatio: window.devicePixelRatio,
+      cardsFit: [...document.querySelectorAll('[aria-labelledby="identity-title"], [aria-labelledby="attention-title"]')]
+        .every(node => node.getBoundingClientRect().right <= window.innerWidth + 1),
+    }))()`);
+    assert(
+      zoomEquivalentLayout.viewport === Math.floor(desktopWidth / 2) &&
+        zoomEquivalentLayout.devicePixelRatio === 2 &&
+        zoomEquivalentLayout.cardsFit,
+      `home cards fit the 200% zoom-equivalent 640px CSS viewport (${JSON.stringify(zoomEquivalentLayout)})`,
+    );
+    await zoomSession.send('Emulation.clearDeviceMetricsOverride');
+    await page.setViewportSize({ width: desktopWidth, height: 800 });
+    const usersCollapsedToggle = page.getByRole('button', {
+      name: 'Abrir subsección de Usuarios',
+      exact: true,
+    });
+    await usersCollapsedToggle.focus();
+    await page.keyboard.press('Enter');
+    const sidebarToggle = page.getByRole('button', { name: 'Alternar menú', exact: true });
+    await sidebarToggle.click();
+    assert(
+      (await page
+        .getByRole('link', { name: 'Solicitudes de eliminación', exact: true })
+        .count()) === 0,
+      'collapsed icon sidebar hides the Users subsection without clipping its open state',
+    );
+    await sidebarToggle.click();
+    const wrappedInboxLink = page.getByRole('link', {
+      name: 'Solicitudes de eliminación',
+      exact: true,
+    });
+    await wrappedInboxLink.waitFor();
+    const wrappedLabel = await page.evaluate<{
+      height: number;
+      scrollHeight: number;
+      overflowY: string;
+      whiteSpace: string;
+      lineHeight: string;
+    }>(`(() => {
+      const node = document.querySelector('[data-slot="sidebar-menu-sub-button"]');
+      if (!(node instanceof HTMLElement)) throw new Error('subsection link missing');
+      const style = getComputedStyle(node);
+      return {
+        height: node.getBoundingClientRect().height,
+        scrollHeight: node.scrollHeight,
+        overflowY: style.overflowY,
+        whiteSpace: style.whiteSpace,
+        lineHeight: style.lineHeight,
+      };
+    })()`);
+    assert(
+      wrappedLabel.height > 28 &&
+        wrappedLabel.scrollHeight <= wrappedLabel.height + 1 &&
+        wrappedLabel.overflowY === 'visible' &&
+        wrappedLabel.whiteSpace === 'normal',
+      `submenu label wraps without clipping (${JSON.stringify(wrappedLabel)})`,
+    );
+    console.info(
+      'Admin layout evidence:',
+      JSON.stringify({
+        desktopCards,
+        narrowLayout,
+        zoomEquivalentLayout,
+        wrappedLabel,
+        collapsedSidebar: 'submenu hidden',
+      }),
+    );
+    await page.getByRole('button', { name: 'Cerrar subsección de Usuarios', exact: true }).click();
+    await usersSubmenuToggle.focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('link', { name: 'Solicitudes de eliminación', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Cerrar subsección de Usuarios', exact: true }).focus();
+    await page.keyboard.press('Enter');
+    assert(
+      (await page
+        .getByRole('link', { name: 'Solicitudes de eliminación', exact: true })
+        .count()) === 0,
+      'keyboard toggle closes the Users subsection',
+    );
+    await page.getByRole('button', { name: 'Abrir subsección de Usuarios', exact: true }).click();
     const usersNavigationItem = page
       .locator('[data-slot="sidebar-menu-item"]')
       .filter({ has: page.getByRole('link', { name: 'Usuarios', exact: true }) });
@@ -2038,6 +2240,7 @@ export async function runAdminBrowserTest(): Promise<void> {
       (await deletionInboxMenuLink.count()) === 1,
       'deletion inbox navigation is nested under Users',
     );
+    await page.getByRole('button', { name: 'Cerrar subsección de Usuarios', exact: true }).click();
     assert(
       (await page
         .getByRole('link', { name: 'Abrir bandeja de solicitudes', exact: true })
@@ -2049,18 +2252,40 @@ export async function runAdminBrowserTest(): Promise<void> {
     await page.keyboard.press('Tab');
     assert(
       await page.evaluate<boolean>(
+        `document.activeElement?.getAttribute('aria-controls') === 'users-deletion-submenu'`,
+      ),
+      'keyboard tab order moves from Users to its separate subsection toggle',
+    );
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    assert(
+      await page.evaluate<boolean>(
         `document.activeElement?.getAttribute('href') === '/admin/users/deletion-requests'`,
       ),
-      'keyboard tab order moves from Users to its deletion inbox item',
+      'keyboard tab order reaches the opened deletion inbox link',
     );
     await page.keyboard.press('Enter');
     await page.getByText('qa-list-00@example.com', { exact: true }).waitFor();
     await page.reload();
     await page.getByText('qa-list-00@example.com', { exact: true }).waitFor();
     assert(
+      (await page
+        .getByRole('button', { name: 'Cerrar subsección de Usuarios', exact: true })
+        .getAttribute('aria-expanded')) === 'true',
+      'direct navigation and reload open the active Users subsection',
+    );
+    assert(
       (await page.locator('[data-slot="sidebar-menu-sub-button"]').getAttribute('aria-current')) ===
         'page',
       'deletion inbox navigation remains selected on its route',
+    );
+    await page.goto(`${base}/admin/users/deletion-requests`);
+    await page.getByText('qa-list-00@example.com', { exact: true }).waitFor();
+    assert(
+      (await page
+        .getByRole('button', { name: 'Cerrar subsección de Usuarios', exact: true })
+        .getAttribute('aria-expanded')) === 'true',
+      'direct URL entry expands the Users subsection',
     );
     await page.getByText('Pendiente de revisión', { exact: true }).waitFor();
     assert(

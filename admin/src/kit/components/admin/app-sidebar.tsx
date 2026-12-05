@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, useEffect, useState } from "react";
 import {
   useCanAccess,
   useCreatePath,
@@ -18,6 +18,7 @@ import {
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
+  SidebarMenuAction,
   SidebarMenuItem,
   SidebarMenuSub,
   SidebarMenuSubButton,
@@ -25,7 +26,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
-import { House, List, Settings, Shell } from "lucide-react";
+import { ChevronDown, ChevronRight, House, List, Settings, Shell } from "lucide-react";
 
 /**
  * Navigation sidebar displaying menu items, allowing users to navigate between different sections of the application.
@@ -156,6 +157,11 @@ export const ResourceMenuItem = ({
   });
   const match = useMatch({ path: to, end: false });
   const deletionInboxMatch = useMatch({ path: "/users/deletion-requests", end: true });
+  const isDeletionInboxActive = !!deletionInboxMatch;
+  const [usersSubmenuOpen, setUsersSubmenuOpen] = useState(isDeletionInboxActive);
+  useEffect(() => {
+    setUsersSubmenuOpen(isDeletionInboxActive);
+  }, [isDeletionInboxActive]);
 
   if (isPending) {
     return <Skeleton className="h-8 w-full" />;
@@ -175,17 +181,32 @@ export const ResourceMenuItem = ({
         {getResourceLabel(name, 2)}
       </SidebarMenuButton>
       {name === "users" ? (
-        <SidebarMenuSub>
-          <SidebarMenuSubItem>
-            <SidebarMenuSubButton
-              render={<LinkBase to="/users/deletion-requests" onClick={onClick} />}
-              isActive={!!deletionInboxMatch}
-              aria-current={deletionInboxMatch ? "page" : undefined}
-            >
-              Solicitudes de eliminación
-            </SidebarMenuSubButton>
-          </SidebarMenuSubItem>
-        </SidebarMenuSub>
+        <>
+          <SidebarMenuAction
+            type="button"
+            aria-label={`${usersSubmenuOpen ? "Cerrar" : "Abrir"} subsección de Usuarios`}
+            aria-expanded={usersSubmenuOpen}
+            aria-controls="users-deletion-submenu"
+            onClick={() => setUsersSubmenuOpen((open) => !open)}
+          >
+            {usersSubmenuOpen ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+          </SidebarMenuAction>
+          <SidebarMenuSub
+            id="users-deletion-submenu"
+            className={usersSubmenuOpen ? undefined : "hidden"}
+          >
+            <SidebarMenuSubItem>
+              <SidebarMenuSubButton
+                className="h-auto min-h-7 items-start overflow-visible whitespace-normal break-words py-1 leading-5"
+                render={<LinkBase to="/users/deletion-requests" onClick={onClick} />}
+                isActive={!!deletionInboxMatch}
+                aria-current={deletionInboxMatch ? "page" : undefined}
+              >
+                Solicitudes de eliminación
+              </SidebarMenuSubButton>
+            </SidebarMenuSubItem>
+          </SidebarMenuSub>
+        </>
       ) : null}
     </SidebarMenuItem>
   );

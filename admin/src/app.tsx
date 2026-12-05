@@ -77,38 +77,50 @@ function IdentityLanding() {
   if (isPending) return <Loading />;
   if (error || !identity.success) return <AuthFailure error={error} />;
   return (
-    <section className="identity-card" aria-labelledby="identity-title">
-      <p className="eyebrow">ADMINISTRACIÓN</p>
-      <h1 id="identity-title">Sesión de administración</h1>
-      <p className="auth-description">Tu cuenta tiene acceso al panel.</p>
-      <dl>
-        <dt>Correo electrónico</dt>
-        <dd>{identity.data.email}</dd>
-        <dt>Rol</dt>
-        <dd>{identity.data.role}</dd>
-        <dt>Verificación</dt>
-        <dd>{identity.data.emailVerified ? 'Correo verificado' : 'Correo sin verificar'}</dd>
-      </dl>
-      <SignOutButton />
-      <div className="mt-4 rounded-md border p-4">
-        <h2 className="font-semibold">Solicitudes de eliminación pendientes</h2>
-        {deletionInbox.isPending ? <p role="status">Cargando solicitudes…</p> : null}
-        {deletionInbox.error !== null ? (
-          <p role="alert">No pudimos cargar el contador de solicitudes.</p>
-        ) : null}
-        {deletionInbox.data !== undefined ? (
-          <p>
-            <strong>{deletionInbox.data.pendingCount}</strong>{' '}
-            {deletionInbox.data.pendingCount === 1
-              ? 'solicitud pendiente'
-              : 'solicitudes pendientes'}
-          </p>
-        ) : null}
-        <Link className="underline" to="/users/deletion-requests">
-          Abrir bandeja de solicitudes
-        </Link>
-      </div>
-    </section>
+    <div className="space-y-4 py-4">
+      <section className="identity-card" aria-labelledby="identity-title">
+        <p className="eyebrow">ADMINISTRACIÓN</p>
+        <h1 id="identity-title">Sesión de administración</h1>
+        <p className="auth-description">Tu cuenta tiene acceso al panel.</p>
+        <dl>
+          <dt>Correo electrónico</dt>
+          <dd>{identity.data.email}</dd>
+          <dt>Rol</dt>
+          <dd>{identity.data.role}</dd>
+          <dt>Verificación</dt>
+          <dd>{identity.data.emailVerified ? 'Correo verificado' : 'Correo sin verificar'}</dd>
+        </dl>
+        <SignOutButton />
+      </section>
+      <section
+        className="w-full max-w-2xl rounded-lg border bg-card p-4 text-card-foreground"
+        aria-labelledby="attention-title"
+      >
+        <h2 id="attention-title" className="font-semibold">
+          Requiere atención
+        </h2>
+        <div className="mt-3 space-y-3">
+          {deletionInbox.isPending ? <p role="status">Cargando solicitudes…</p> : null}
+          {deletionInbox.error !== null ? (
+            <p role="alert">No pudimos cargar el contador de solicitudes.</p>
+          ) : null}
+          {deletionInbox.data !== undefined ? (
+            <p>
+              <strong>{deletionInbox.data.pendingCount}</strong>{' '}
+              {deletionInbox.data.pendingCount === 1
+                ? 'solicitud pendiente'
+                : 'solicitudes pendientes'}
+            </p>
+          ) : null}
+          {deletionInbox.data?.pendingCount === 0 ? (
+            <p role="status">No hay solicitudes pendientes de revisión.</p>
+          ) : null}
+          <Link className="underline" to="/users/deletion-requests">
+            Abrir bandeja de solicitudes
+          </Link>
+        </div>
+      </section>
+    </div>
   );
 }
 

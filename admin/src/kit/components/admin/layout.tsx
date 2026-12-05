@@ -31,7 +31,8 @@ export const Layout = (props: CoreLayoutProps) => {
       <AppSidebar />
       <main
         className={cn(
-          "ml-auto w-full max-w-full",
+          "ml-auto w-full min-w-0 max-w-full",
+          "max-sm:ml-0 max-sm:w-full",
           "peer-data-[state=collapsed]:w-[calc(100%-var(--sidebar-width-icon)-1rem)]",
           "peer-data-[state=expanded]:w-[calc(100%-var(--sidebar-width))]",
           "sm:transition-[width] sm:duration-200 sm:ease-linear",
@@ -59,7 +60,7 @@ export const Layout = (props: CoreLayoutProps) => {
           )}
         >
           <Suspense fallback={<Loading />}>
-            <div className="flex flex-1 flex-col px-4 ">{props.children}</div>
+            <div className="flex min-w-0 flex-1 flex-col px-4">{props.children}</div>
           </Suspense>
         </ErrorBoundary>
       </main>
